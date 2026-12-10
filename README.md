@@ -131,6 +131,46 @@ Last.fm and YouTube Music sign-ins are kept in the Windows Credential Manager on
 the data folder or a backup. The account's name and what the library last saw on YouTube Music live
 in `account.json` and `account-mirror.json` in the data folder.
 
+## Koda Cloud (work in progress)
+
+This branch starts the Windows port of Koda Cloud. It uses the same pinned Rust protocol client as
+Android and iKoda. Settings → Koda Cloud lets a Windows profile create an account, pair with
+another device using a code or pasted link, recover it, and manage its device list and recovery
+words. Keys are kept separately for each Windows profile in Credential Manager.
+
+This is not Cloud parity yet. You can manually sync likes, saved albums and playlists, followed
+artists, your own playlists, profile name, and (if enabled in Settings) play history. Background
+sync is opt-in in the Cloud dialog. Keep Offline Everywhere marks your playlists, saved albums and
+saved playlists and fetches tracks locally on an unmetered network. With background sync on,
+connected devices can exchange playback controls and use Play Here. Send to Device uses the live
+connection or the encrypted inbox for an offline device. Pair by code, pasted link or QR scan.
+Hardware camera, Windows playback and Windows-to-phone device testing are still outstanding. Do not use
+this preview as the only device on an account or as the only copy of any Cloud data.
+
+Build the native DLL from an up-to-date stable Rust toolchain and Visual Studio's MSVC workload,
+then pass it to the app build (CI and the release script do this automatically):
+
+```powershell
+.\scripts\build-cloud-client.ps1 -Destination "$PWD/artifacts/native/x64"
+dotnet build src\Koda\Koda.csproj -p:Platform=x64 "-p:KodaCloudClientPath=$PWD/artifacts/native/x64/koda_client.dll"
+```
+
+### Release checks for Koda Cloud
+
+Use the PR’s unsigned portable Windows x64 artifact, a current iKoda or Android beta, and a
+**disposable** Cloud account. The automated check starts a local server and uses the real Rust
+DLL; it does not drive the WinUI, audio devices, or a phone.
+
+| Candidate | Verify across devices |
+|---|---|
+| Pairing | Windows → phone by QR, then phone → Windows by camera and typed code. Verify six digits; decline mismatched digits and confirm no device was added. Restart Windows; its existing device should reopen. |
+| Library | Add/unlike a song, save/unsave an album or playlist, follow/unfollow an artist. Restart one device and check that neither deleted items nor another Windows profile’s changes reappear. |
+| History and playlists | Play a song, delete one play, then check both devices. Rename a playlist on one and reorder it offline on the other; reconnect and check both edits survive without duplicates. Check history disabled. |
+| Offline | Mark an own playlist, saved playlist and saved album from either side. Confirm Windows waits on a metered connection, downloads on unmetered, and retains manual and overlapping downloads when a mark is removed. |
+| Live and handoff | Test play/pause, seek, skip and volume in both directions, including a brief reconnect. Play Here must carry position, queue, repeat and shuffle; the source pauses only after acknowledgement, and history and Last.fm count one play. On a failed transfer the source should keep playing. |
+| Send to Device | Play and open a song and a collection with both devices online. Repeat offline; check once-only delivery, an old Play request opens instead, and valid late messages don’t start unexpectedly. |
+| Recovery and removal | On the disposable account only, recover with the 24 words, replace them, remove a device, confirm it can’t sign back in, and exercise restoring state onto a new device. |
+
 ## Building from source
 
 You need Windows 11 (22H2 or newer) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).

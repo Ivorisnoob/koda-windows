@@ -29,6 +29,27 @@ public sealed partial class AlbumPage : Page
         Unloaded += (_, _) => App.Library.Changed -= OnLibraryChanged;
     }
 
+    private async void OnCloudSendClick(object sender, RoutedEventArgs e)
+    {
+        if (_album?.Album is not { } item) return;
+        await CloudSendDialog.ShowAsync(new("album", item.Id, item.Title, item.ArtistLine, item.Artwork?.Url.ToString(), null));
+    }
+
+    private async void OnCloudOfflineClick(object sender, RoutedEventArgs e)
+    {
+        if (_album?.Album is not { } item) return;
+        if (sender is Button button) button.IsEnabled = false;
+        try
+        {
+            await CloudHost.ToggleOfflineAsync("album:" + item.Id, () =>
+            {
+                if (!App.Library.IsSavedAlbum(item.Id)) App.Library.ToggleSave(item);
+            });
+        }
+        catch (Exception error) { App.Shell?.Note(CloudHost.Error(error)); }
+        finally { if (sender is Button buttonAgain) buttonAgain.IsEnabled = true; }
+    }
+
     protected override void OnNavigatedTo(NavigationEventArgs args)
     {
         base.OnNavigatedTo(args);

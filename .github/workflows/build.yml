@@ -16,8 +16,81 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Build the Koda Cloud client
+        shell: pwsh
+        run: ./scripts/build-cloud-client.ps1 -Destination "$env:RUNNER_TEMP/koda-cloud-native"
+
       - name: Build
-        run: dotnet build src\Koda\Koda.csproj -p:Platform=x64 --configuration Release
+        shell: pwsh
+        run: dotnet build src/Koda/Koda.csproj -p:Platform=x64 "-p:KodaCloudClientPath=$env:RUNNER_TEMP/koda-cloud-native/koda_client.dll" --configuration Release
+
+      - name: Verify Koda Cloud client in output
+        shell: pwsh
+        run: |
+          if (-not (Get-ChildItem src/Koda/bin -Recurse -Filter koda_client.dll)) {
+            throw 'Koda Cloud client is missing from build output.'
+          }
 
       - name: Test
         run: dotnet test tests\Koda.Core.Tests --configuration Release
+
+      - name: Check out the matching disposable Cloud server
+        uses: actions/checkout@v4
+        with:
+          repository: Ivorisnoob/koda-cloud
+          ref: 092e4f43a7b53f64d245a0f8dae15c3ec331cf53
+          path: disposable-cloud
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: disposable-cloud/server/go.mod
+          cache-dependency-path: disposable-cloud/server/go.sum
+
+      - name: Cloud protocol smoke test through the Windows DLL
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'koda-cloud-smoke.exe'
+          Push-Location disposable-cloud/server
+          try {
+            go build -o $exe ./cmd/koda-cloud
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to build the Cloud test server.' }
+          } finally { Pop-Location }
+          $env:KODA_CLOUD_LISTEN = '127.0.0.1:18090'
+          $env:KODA_CLOUD_PUBLIC_URL = 'http://127.0.0.1:18090'
+          $env:KODA_CLOUD_DATA_DIR = Join-Path $env:RUNNER_TEMP ("koda-cloud-smoke-" + [guid]::NewGuid())
+          $server = Start-Process -FilePath $exe -PassThru -NoNewWindow
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 20; $i++) {
+              try {
+                $ready = (Invoke-WebRequest "$env:KODA_CLOUD_PUBLIC_URL/ping" -TimeoutSec 2).StatusCode -eq 200
+                if ($ready) { break }
+              } catch { Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $ready) { throw 'The local Cloud test server did not start.' }
+            dotnet run --project tests/Koda.Cloud.Smoke "-p:KodaCloudSmokeLibrary=$env:RUNNER_TEMP/koda-cloud-native/koda_client.dll" -- $env:KODA_CLOUD_PUBLIC_URL
+            if ($LASTEXITCODE -ne 0) { throw 'Cloud smoke checks failed.' }
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id }
+            if (Test-Path $env:KODA_CLOUD_DATA_DIR) { Remove-Item -LiteralPath $env:KODA_CLOUD_DATA_DIR -Recurse -Force }
+          }
+
+      - name: Publish an unsigned portable QA build
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          dotnet publish src/Koda/Koda.csproj -p:Platform=x64 -r win-x64 --configuration Release --self-contained true "-p:KodaCloudClientPath=$env:RUNNER_TEMP/koda-cloud-native/koda_client.dll" --output "$env:RUNNER_TEMP/koda-windows-qa"
+          if ($LASTEXITCODE -ne 0) { throw 'The portable QA build failed.' }
+          foreach ($file in ('Koda.exe', 'Koda.pri', 'koda_client.dll')) {
+            if (-not (Test-Path "$env:RUNNER_TEMP/koda-windows-qa/$file")) { throw "QA build is missing $file." }
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: Koda-Windows-x64-Cloud-QA
+          path: ${{ runner.temp }}/koda-windows-qa
+          retention-days: 7

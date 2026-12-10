@@ -43,17 +43,22 @@ New-Item -ItemType Directory -Force -Path $Output | Out-Null
 $dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue)?.Source
 if (-not $dotnet) { throw 'dotnet not found on PATH.' }
 
+$native = Join-Path $repo "artifacts/native/$Runtime"
+& (Join-Path $PSScriptRoot 'build-cloud-client.ps1') -Architecture $Runtime -Destination $native
+$nativeArg = '-p:KodaCloudClientPath=' + (Join-Path $native 'koda_client.dll')
+
 Write-Host "==> Publishing $Runtime self-contained"
 $publishArgs = @(
     'publish', 'src\Koda\Koda.csproj',
     '-c', 'Release', '-r', "win-$Runtime", '--self-contained', 'true',
-    ('-p:Platform=' + $Runtime), '--nologo', '-v', 'minimal'
+    ('-p:Platform=' + $Runtime), $nativeArg, '--nologo', '-v', 'minimal'
 )
 & $dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "publish failed ($LASTEXITCODE)" }
 
 $publish = Join-Path $repo "src\Koda\bin\$Runtime\Release\net10.0-windows10.0.26100.0\win-$Runtime\publish"
 if (-not (Test-Path $publish)) { throw "publish folder not found: $publish" }
+if (-not (Test-Path (Join-Path $publish 'koda_client.dll'))) { throw 'The publish output is missing the Koda Cloud client.' }
 
 $manifestPath = Join-Path $repo 'src\Koda\Package.appxmanifest'
 $version = ([xml](Get-Content $manifestPath -Raw)).Package.Identity.Version
@@ -69,7 +74,7 @@ if ($CertificateThumbprint) {
     $msixArgs = @(
         'publish', 'src\Koda\Koda.csproj',
         '-c', 'Release', '-r', "win-$Runtime", '--self-contained', 'true',
-        ('-p:Platform=' + $Runtime), '--nologo', '-v', 'minimal',
+        ('-p:Platform=' + $Runtime), $nativeArg, '--nologo', '-v', 'minimal',
         '-p:EnableMsixTooling=true',
         '-p:WindowsPackageType=MSIX',
         '-p:PublishAppxPackage=true',

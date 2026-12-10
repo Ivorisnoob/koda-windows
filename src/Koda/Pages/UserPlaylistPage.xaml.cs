@@ -1,3 +1,4 @@
+using Koda.Services;
 using System;
 using System.Linq;
 using Koda.Core;
@@ -29,6 +30,21 @@ public sealed partial class UserPlaylistPage : Page
         SongMenu.Attach(Tracks, () => _songs, RowActions);
         App.Library.Changed += OnLibraryChanged;
         Unloaded += (_, _) => App.Library.Changed -= OnLibraryChanged;
+    }
+
+    private async void OnCloudOfflineClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlist is not { } item) return;
+        if (sender is Button button) button.IsEnabled = false;
+        try
+        {
+            await CloudHost.ToggleOfflineAsync("own:" + item.Id.ToString().ToUpperInvariant(), () =>
+            {
+
+            });
+        }
+        catch (Exception error) { App.Shell?.Note(CloudHost.Error(error)); }
+        finally { if (sender is Button buttonAgain) buttonAgain.IsEnabled = true; }
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs args)

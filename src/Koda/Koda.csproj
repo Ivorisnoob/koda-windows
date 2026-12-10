@@ -41,6 +41,11 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="2.1.0" />
   </ItemGroup>
 
+  <!-- CI and release builds supply an architecture-matched Cloud client. -->
+  <ItemGroup Condition="'$(KodaCloudClientPath)' != ''">
+    <Content Include="$(KodaCloudClientPath)" Link="koda_client.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- The shell is wired to the engine. -->
   <ItemGroup>
     <ProjectReference Include="..\Koda.Core\Koda.Core.csproj" />
@@ -53,6 +58,10 @@
     <Content Include="Assets\icon.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\third-party\ZXing.Net-LICENSE" Link="licenses\ZXing.Net-LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Packaging: the MSIX identity (manifest + tile assets) is only wired when the

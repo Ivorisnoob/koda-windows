@@ -69,7 +69,7 @@ public sealed class ProfileRoster
     };
 
     /// <summary>The files a library keeps, for deleting the one that lives in the data root.</summary>
-    private static readonly string[] LibraryFiles = ["library.json", "history.json", "account.json", "account-mirror.json"];
+    private static readonly string[] LibraryFiles = ["library.json", "history.json", "account.json", "account-mirror.json", "cloud-state", "cloud-state.new", "cloud-needs-rotation", "cloud-auto-sync", "cloud-stale-dismissals.json"];
 
     private readonly string _root;
     private readonly string _file;
@@ -134,6 +134,11 @@ public sealed class ProfileRoster
     /// <summary>Where the profile's session is filed in the Credential Manager.</summary>
     public static string CredentialTarget(KodaProfile profile) =>
         profile.UsesRoot ? "Koda/YouTube" : $"Koda/YouTube/{profile.Id}";
+
+    // The initial profile ID can change on restart until a roster first exists. Its
+    // credentials need a stable Windows target, exactly like the YouTube credential.
+    public static string CloudCredentialTarget(KodaProfile profile) =>
+        profile.UsesRoot ? "Koda/Cloud" : $"Koda/Cloud/{profile.Id:D}";
 
     public KodaProfile AddDeviceProfile(string name)
     {

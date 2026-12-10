@@ -79,6 +79,7 @@ public static class Profiles
         _switching = true;
         try
         {
+            await CloudHost.SwitchAwayAsync();
             VideoPlaybackService.Instance.Stop();
             var folder = Roster.Folder(profile);
             await App.Account.SwitchAsync(
@@ -90,6 +91,7 @@ public static class Profiles
         finally
         {
             _switching = false;
+            CloudHost.ProfileSwitched();
         }
 
         FollowAccount();
@@ -117,6 +119,7 @@ public static class Profiles
             try
             {
                 credentials.Write(null);
+                new CredentialStore(ProfileRoster.CloudCredentialTarget(profile)).Write(null);
             }
             catch (Exception)
             {
