@@ -69,7 +69,7 @@ public sealed class ProfileRoster
     };
 
     /// <summary>The files a library keeps, for deleting the one that lives in the data root.</summary>
-    private static readonly string[] LibraryFiles = ["library.json", "history.json", "account.json", "account-mirror.json", "cloud-state", "cloud-state.new", "cloud-needs-rotation"];
+    private static readonly string[] LibraryFiles = ["library.json", "history.json", "account.json", "account-mirror.json", "cloud-state", "cloud-state.new", "cloud-needs-rotation", "cloud-auto-sync", "cloud-stale-dismissals.json"];
 
     private readonly string _root;
     private readonly string _file;

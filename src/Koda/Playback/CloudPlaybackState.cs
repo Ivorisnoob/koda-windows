@@ -13,6 +13,8 @@ public sealed partial class PlaybackService
     private Guid? _cloudPausedCarry;
     private DateTimeOffset _cloudCountingResumes;
 
+    internal int CloudPlaybackGeneration => _generation;
+
     internal CarriedPlay? CurrentCloudPlay => Queue.Current is { } item && _cloudStartedAt != default
         ? new(_cloudStartedAt, _cloudHeard, App.LastFm.WasScrobbled(item.Id) || _cloudInherited?.Scrobbled == true) : null;
 

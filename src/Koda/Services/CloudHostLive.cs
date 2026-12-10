@@ -260,7 +260,7 @@ internal static partial class CloudHost
                 case "song":
                     var song = ToSong(item);
                     if (play) await player.PlayNowAsync(song, [song]);
-                    else await OfferToPlay(song);
+                    else _ = OfferToPlay(song, Profiles.Roster.ActiveId, ct);
                     break;
                 case "album":
                     if (play)
@@ -308,9 +308,10 @@ internal static partial class CloudHost
         }
     }
 
-    private static async Task OfferToPlay(Song song)
+    private static async Task OfferToPlay(Song song, Guid profile, CancellationToken ct)
     {
-        if (await Dialogs.ConfirmAsync("Sent to this PC", song.Title, "Play"))
+        if (await Dialogs.ConfirmAsync("Sent to this PC", song.Title, "Play") &&
+            !ct.IsCancellationRequested && Profiles.Roster.ActiveId == profile)
             await PlaybackService.Instance.PlayNowAsync(song, [song]);
     }
 }

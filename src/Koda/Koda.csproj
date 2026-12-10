@@ -60,6 +60,10 @@
     </Content>
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\..\third-party\ZXing.Net-LICENSE" Link="licenses\ZXing.Net-LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Packaging: the MSIX identity (manifest + tile assets) is only wired when the
        packaging tooling is on, so the unpackaged dev loop stays as it is. -->
   <ItemGroup Condition="'$(EnableMsixTooling)'=='true'">

@@ -19,10 +19,21 @@ internal sealed class CloudDialog
     private readonly TextBox _server = new() { Header = "Server address", Text = CloudAccount.DefaultServer };
     private readonly ContentDialog _dialog;
     private bool _busy;
+    private JsonObject? _usage;
+    private DateTimeOffset _usageAt;
+    private readonly string _dismissalsPath = Path.Combine(Profiles.ActiveFolder, "cloud-stale-dismissals.json");
+    private readonly Dictionary<string, long> _dismissed = new(StringComparer.Ordinal);
 
     private CloudDialog(XamlRoot root)
     {
         _cloud = CloudHost.ActiveAccount;
+        try
+        {
+            if (File.Exists(_dismissalsPath)
+                && System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, long>>(File.ReadAllText(_dismissalsPath)) is { } saved)
+                foreach (var (key, value) in saved) _dismissed[key] = value;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
         _panel.Children.Add(_status);
         _panel.Children.Add(_actions);
         _dialog = new ContentDialog
@@ -86,6 +97,20 @@ internal sealed class CloudDialog
 
         _status.Text = "Connected to " + Read(info, "origin");
         if (CloudHost.LastStatus is { } status) _status.Text += "\n" + status;
+        if (_usage is null || DateTimeOffset.UtcNow - _usageAt > TimeSpan.FromMinutes(2))
+        {
+            try { _usage = await _cloud.ReadUsageAsync(ct); _usageAt = DateTimeOffset.UtcNow; }
+            catch (Exception e) when (e is CloudException or HttpRequestException) { }
+        }
+        var seen = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var row in (_usage?["devices_seen"]?.AsArray() ?? new JsonArray()).OfType<JsonObject>())
+            if (Read(row, "device_id") is { } deviceId)
+                seen[deviceId] = row["last_seen_ms"]?.GetValue<long>() ?? 0;
+        if (_usage is { } usage)
+        {
+            if (Read(usage, "plan") is { } plan) _status.Text += $" · {plan} plan";
+            if (usage["read_only"]?.GetValue<bool>() == true) _status.Text += " · Read-only device";
+        }
         var list = info["devices"]?.AsArray();
         foreach (var node in list ?? new JsonArray())
         {
@@ -96,7 +121,28 @@ internal sealed class CloudDialog
             var name = Read(device, "name") ?? "Unnamed device";
             var platform = Read(device, "platform") ?? "windows";
             var isHere = id == Read(info, "device_id");
-            _actions.Children.Add(Label($"{name} ({platform})" + (isHere ? " · This PC" : "")));
+            var lastSeenText = "";
+            var recently = CloudHost.Devices.FirstOrDefault(d => d.Id == id);
+            if (recently?.Online == true)
+                lastSeenText = recently.NowPlaying is { } track ? $" · Online: {track}" : " · Online";
+            else if (seen.TryGetValue(id, out var ms))
+                lastSeenText = ms is > 0 and <= 253402300799999L
+                    ? " · Last seen " + DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
+                    : " · Not seen yet";
+            _actions.Children.Add(Label($"{name} ({platform})" + (isHere ? " · This PC" : "") + lastSeenText));
+            if (!isHere && recently?.Online != true && seen.TryGetValue(id, out var last) &&
+                (last > 0 ? last : device["added_ms"]?.GetValue<long>() ?? long.MaxValue)
+                    < DateTimeOffset.UtcNow.AddDays(-90).ToUnixTimeMilliseconds()
+                && (!_dismissed.TryGetValue(id, out var previous) || previous != last))
+            {
+                _actions.Children.Add(Label("This device hasn't been seen for at least 90 days."));
+                Add("Not now: " + name, () =>
+                {
+                    _dismissed[id] = last;
+                    File.WriteAllText(_dismissalsPath, System.Text.Json.JsonSerializer.Serialize(_dismissed));
+                    return Load();
+                });
+            }
             if (!isHere && CloudHost.Devices.Any(d => d.Id == id && d.Online))
                 Add("Control " + name, () => Control(id, name));
             Add("Rename " + name, () => Rename(id, name, platform));
@@ -107,25 +153,12 @@ internal sealed class CloudDialog
         Add("Refresh devices and usage", async () =>
         {
             await _cloud.ReadAccountAsync(ct);
-            var usage = await _cloud.ReadUsageAsync(ct);
+            _usage = await _cloud.ReadUsageAsync(ct);
+            _usageAt = DateTimeOffset.UtcNow;
             await Load();
-            var dateByDevice = usage["devices_seen"]?.AsArray() ?? new JsonArray();
-            var plan = Read(usage, "plan");
-            if (plan is not null) _status.Text += $" · {plan} plan";
-            if (usage["read_only"]?.GetValue<bool>() == true) _status.Text += " · Read-only device";
-            foreach (var row in dateByDevice)
-            {
-                var item = row!.AsObject();
-                var deviceId = Read(item, "device_id");
-                var match = list?.Select(x => x!.AsObject()).FirstOrDefault(x => Read(x, "id") == deviceId || Read(x, "device_id") == deviceId);
-                var deviceName = match is null ? "Unnamed device" : Read(match, "name") ?? "Unnamed device";
-                var ms = item["last_seen_ms"]?.GetValue<long>() ?? 0;
-                var detail = ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : "Never";
-                _actions.Children.Add(Label($"{deviceName}: last seen {detail}"));
-            }
         });
         Add("Sync library and profile", () => ConfirmAction("Sync this profile’s library?",
-            "This merges your likes, saved items, followed artists, playlists and profile name with the Cloud account. Play history syncs only if enabled in Settings. Downloads and playback controls are not enabled in this preview.",
+            "This merges your likes, saved items, followed artists, playlists and profile name with the Cloud account. Play history syncs only if enabled in Settings. Remote playback requires background sync.",
             async () =>
             {
                 await CloudHost.SyncNowAsync(ct);
@@ -228,6 +261,27 @@ internal sealed class CloudDialog
             await _cloud.JoinAsync(_server.Text, value, CompareDigits, _closed.Token);
             await Load();
         });
+        Add("Scan QR with camera", async () =>
+        {
+            var preview = new Image { Width = 250, Height = 170, HorizontalAlignment = HorizontalAlignment.Left };
+            _actions.Children.Add(preview);
+            _status.Text = "Point the camera at the Koda Cloud pairing code.";
+            try
+            {
+                var link = await CloudQr.ScanAsync(preview, _closed.Token);
+                if (link is not null)
+                {
+                    code.Text = link;
+                    _status.Text = "Pairing link found. Choose Start pairing to continue.";
+                }
+                else _status.Text = "No pairing code found. Try again, or type the code.";
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+            {
+                _status.Text = "The camera isn't available. You can still type the code or paste the link.";
+            }
+            finally { _actions.Children.Remove(preview); }
+        });
         Add("Cancel", Load);
         return Task.CompletedTask;
     }
@@ -240,6 +294,10 @@ internal sealed class CloudDialog
         {
             _status.Text = "Open Koda Cloud on the other device and enter this code:";
             _actions.Children.Add(Label(code));
+            var qr = new Image { Width = 200, Height = 200, HorizontalAlignment = HorizontalAlignment.Left };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(qr, "Pairing QR code");
+            _actions.Children.Add(qr);
+            _ = CloudQr.SetCodeAsync(qr, link);
             _actions.Children.Add(new TextBox { Header = "Pairing link", Text = link, IsReadOnly = true, TextWrapping = TextWrapping.Wrap });
         }, CompareDigits, _closed.Token);
         await Load();

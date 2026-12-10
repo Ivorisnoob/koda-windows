@@ -143,8 +143,8 @@ artists, your own playlists, profile name, and (if enabled in Settings) play his
 sync is opt-in in the Cloud dialog. Keep Offline Everywhere marks your playlists, saved albums and
 saved playlists and fetches tracks locally on an unmetered network. With background sync on,
 connected devices can exchange playback controls and use Play Here. Send to Device uses the live
-connection or the encrypted inbox for an offline device. Pair by code or pasted link; QR camera
-pairing and Windows-to-phone device testing are still outstanding. Do not use
+connection or the encrypted inbox for an offline device. Pair by code, pasted link or QR scan.
+Hardware camera, Windows playback and Windows-to-phone device testing are still outstanding. Do not use
 this preview as the only device on an account or as the only copy of any Cloud data.
 
 Build the native DLL from an up-to-date stable Rust toolchain and Visual Studio's MSVC workload,

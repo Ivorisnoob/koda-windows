@@ -13,7 +13,7 @@ internal static partial class CloudHost
     {
         internal PlaybackService.CarriedPlay? Play;
     }
-    private sealed record OfferedPlay(string Device, string Nonce, Guid Occurrence, DateTimeOffset Until);
+    private sealed record OfferedPlay(string Device, string Nonce, Guid Occurrence, int Generation, DateTimeOffset Until);
 
     private sealed partial class Session
     {
@@ -56,7 +56,7 @@ internal static partial class CloudHost
             case "handoff_request":
                 if (CloudInbox.Text(message, "source_device_id") != me || player.Queue.Current is not { } current
                     || session.Offered is { } open && now < open.Until) return;
-                var offer = new OfferedPlay(from, nonce, current.Id, now.AddSeconds(10));
+                var offer = new OfferedPlay(from, nonce, current.Id, player.CloudPlaybackGeneration, now.AddSeconds(10));
                 session.Offered = offer;
                 player.SuspendCloudCounting(current.Id, offer.Until);
                 try
@@ -92,7 +92,7 @@ internal static partial class CloudHost
                         ["unshuffled_order"] = unshuffled, ["repeat"] = player.Queue.Repeat.ToString().ToLowerInvariant(),
                         ["radio_seed"] = player.Autoplay ? current.Song.Id : "",
                     };
-                    if (player.Queue.Current?.Id != current.Id || !await live.SendAsync(state, from, false, ct))
+                    if (player.Queue.Current?.Id != current.Id || player.CloudPlaybackGeneration != offer.Generation || !await live.SendAsync(state, from, false, ct))
                     {
                         player.ResumeCloudCounting(current.Id);
                         session.Offered = null;
@@ -126,7 +126,8 @@ internal static partial class CloudHost
                 if (session.Offered is { } offeredPlay && offeredPlay.Nonce == nonce && offeredPlay.Device == from
                     && offeredPlay.Until >= now && CloudInbox.Text(message, "source_device_id") == me)
                 {
-                    if (player.Queue.Current?.Id == offeredPlay.Occurrence) player.Pause();
+                    if (player.Queue.Current?.Id == offeredPlay.Occurrence && player.CloudPlaybackGeneration == offeredPlay.Generation)
+                        player.Pause();
                     player.ResumeCloudCounting(offeredPlay.Occurrence);
                     session.Offered = null;
                     await PublishPresence(session, immediate: true);
