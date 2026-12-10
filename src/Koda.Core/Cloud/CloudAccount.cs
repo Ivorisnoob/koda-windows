@@ -29,6 +29,7 @@ public sealed partial class CloudAccount : IAsyncDisposable
     }
 
     private string StateFile => Path.Combine(_folder, "cloud-state");
+    private bool _usesReplica;
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     private ulong Handle => _account ?? throw new CloudException("no_account", "Connect this profile to Koda Cloud first.");
     private Uri Server => _origin ?? throw new CloudException("no_account", "No Koda Cloud server is set.");
@@ -87,7 +88,11 @@ public sealed partial class CloudAccount : IAsyncDisposable
         if (keys is null) return Task.FromResult<JsonObject?>(null);
         var state = File.Exists(StateFile) ? File.ReadAllText(StateFile) : null;
         if (state is null) throw new CloudException("local_state", "The Cloud device state is missing. Recover or pair this device again.");
-        var handle = Id(Call("account.open", new() { ["keys"] = keys, ["state"] = state }), "account");
+        var saved = state.StartsWith("{\"windows_state_version\":", StringComparison.Ordinal)
+            ? JsonNode.Parse(state)?.AsObject() : null;
+        _usesReplica = saved is not null;
+        ReadReplica(saved);
+        var handle = Id(Call("account.open", new() { ["keys"] = keys, ["state"] = saved is null ? state : Need(saved, "client_state") }), "account");
         try
         {
             var info = Account("account.info", handle: handle);
@@ -108,7 +113,8 @@ public sealed partial class CloudAccount : IAsyncDisposable
         var temp = StateFile + ".new";
         using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            stream.Write(Encoding.UTF8.GetBytes(Need(files, "state")));
+            var raw = Need(files, "state");
+            stream.Write(Encoding.UTF8.GetBytes(_usesReplica ? SaveReplica(raw).ToJsonString() : raw));
             stream.Flush(flushToDisk: true);
         }
         if (keys != _savedKeys)
@@ -122,6 +128,8 @@ public sealed partial class CloudAccount : IAsyncDisposable
     private void Adopt(ulong handle, Uri origin)
     {
         _account = handle; _origin = origin; _token = null;
+        _usesReplica = false;
+        ReadReplica(null);
         Save();
     }
 
@@ -316,6 +324,8 @@ public sealed partial class CloudAccount : IAsyncDisposable
         _secrets.Write(null);
         CloseHandle();
         _savedKeys = null;
+        _usesReplica = false;
+        ReadReplica(null);
         File.Delete(StateFile);
         File.Delete(StateFile + ".new");
         File.Delete(RotationFile);
@@ -323,6 +333,7 @@ public sealed partial class CloudAccount : IAsyncDisposable
 
     private void CloseHandle()
     {
+        ClosePlaylists();
         if (_account is not null) Account("account.close");
         _account = null; _origin = null; _token = null;
     }
