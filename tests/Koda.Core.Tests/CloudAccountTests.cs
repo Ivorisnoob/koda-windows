@@ -20,7 +20,9 @@ public sealed class CloudAccountTests : IDisposable
             Assert.Null(await account.OpenAsync());
             Assert.Equal("recovery phrase", await account.CreateAsync("cloud.example", "Windows Test"));
             Assert.Equal("key material", secrets.Read());
-            Assert.Equal("public device state", File.ReadAllText(Path.Combine(_folder, "cloud-state")));
+            var saved = File.ReadAllText(Path.Combine(_folder, "cloud-state"));
+            Assert.Contains("public device state", saved);
+            Assert.DoesNotContain("key material", saved);
             Assert.Equal("https://cloud.example", http.Calls.Single().origin.GetLeftPart(UriPartial.Authority));
             Assert.Equal("/v1/accounts", http.Calls.Single().path);
         }

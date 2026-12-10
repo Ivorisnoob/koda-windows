@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Koda.Core.Cloud;
+using Koda.Core.Profiles;
 using Koda.Interop;
 using Koda.Services;
 using Microsoft.UI.Xaml;
@@ -11,6 +12,7 @@ namespace Koda.Pages;
 internal sealed class CloudDialog
 {
     private readonly CloudAccount _cloud;
+    private readonly Guid _profileId;
     private readonly CancellationTokenSource _closed = new();
     private readonly StackPanel _panel = new() { MinWidth = 340, Spacing = 8 };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
@@ -21,7 +23,9 @@ internal sealed class CloudDialog
 
     private CloudDialog(XamlRoot root)
     {
-        _cloud = new(Profiles.ActiveFolder, new CredentialStore(CredentialTarget(Profiles.Roster.ActiveId)));
+        var profile = Profiles.Roster.Active;
+        _profileId = profile.Id;
+        _cloud = new(Profiles.ActiveFolder, new CredentialStore(ProfileRoster.CloudCredentialTarget(profile)));
         _panel.Children.Add(_status);
         _panel.Children.Add(_actions);
         _dialog = new ContentDialog
@@ -32,8 +36,6 @@ internal sealed class CloudDialog
         _dialog.Opened += async (_, _) => await Run(Load);
         _dialog.Closing += (_, _) => _closed.Cancel();
     }
-
-    internal static string CredentialTarget(Guid profileId) => $"Koda.Cloud.{profileId:D}";
 
     internal static async Task ShowAsync(XamlRoot root)
     {
@@ -78,7 +80,7 @@ internal sealed class CloudDialog
         _actions.Children.Clear();
         if (info is null)
         {
-            _status.Text = "Connect this profile to Koda Cloud. This preview supports account and device setup and manual sync for likes, saved items and history.";
+            _status.Text = "Connect this profile to Koda Cloud. This preview supports account and device setup and manual sync for your library and profile name.";
             _actions.Children.Add(_server);
             Add("Create account", async () => ShowWords(await _cloud.CreateAsync(_server.Text, Environment.MachineName, ct)));
             Add("Join an account", Join);
@@ -123,13 +125,20 @@ internal sealed class CloudDialog
                 _actions.Children.Add(Label($"{deviceName}: last seen {detail}"));
             }
         });
-        Add("Sync saved items and history", () => ConfirmAction("Sync this profile’s library?",
-            "This merges likes, saved albums and playlists, and followed artists with the Cloud account. It also merges play history when listening history is enabled. Your own playlists, downloads and playback controls are not enabled in this preview.",
+        Add("Sync library and profile", () => ConfirmAction("Sync this profile’s library?",
+            "This merges your likes, saved items, followed artists, playlists and profile name with the Cloud account. Play history syncs only if enabled in Settings. Downloads and playback controls are not enabled in this preview.",
             async () =>
             {
-                await _cloud.SyncLibraryPreviewAsync(App.Library, ct);
+                await _cloud.SyncProfilePreviewAsync(App.Library,
+                    () => Profiles.Roster.Profile(_profileId)?.DisplayName ?? "",
+                    (expected, remote) =>
+                    {
+                        if (Profiles.Roster.ActiveId != _profileId || Profiles.Roster.Active.DisplayName != expected) return false;
+                        Profiles.Roster.Update(_profileId, profile => profile.Name = remote);
+                        return true;
+                    }, ct);
                 await Load();
-                _status.Text += " · Saved items and history synced";
+                _status.Text += " · Library synced";
             }));
         Add("Add another device", AddDevice);
         Add("Replace recovery words", () => ConfirmAction("Replace the recovery words?",

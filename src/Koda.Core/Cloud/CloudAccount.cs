@@ -19,6 +19,7 @@ public sealed partial class CloudAccount : IAsyncDisposable
     private long _expires;
     private string? _savedKeys;
     private bool _closed;
+    private bool _canSeedName;
 
     public CloudAccount(string folder, ISecretStore secrets)
         : this(folder, secrets, new CloudNative(), new CloudTransport()) { }
@@ -125,11 +126,12 @@ public sealed partial class CloudAccount : IAsyncDisposable
         File.Move(temp, StateFile, overwrite: true);
     }
 
-    private void Adopt(ulong handle, Uri origin)
+    private void Adopt(ulong handle, Uri origin, bool canSeedName = false)
     {
         _account = handle; _origin = origin; _token = null;
-        _usesReplica = false;
         ReadReplica(null);
+        _canSeedName = canSeedName;
+        _usesReplica = canSeedName;
         Save();
     }
 
@@ -145,7 +147,7 @@ public sealed partial class CloudAccount : IAsyncDisposable
         var handle = Id(created, "account");
         try { await Send(HttpMethod.Post, "/v1/accounts", ct, Body(created), origin: origin); }
         catch { Account("account.close", handle: handle); throw; }
-        Adopt(handle, origin);
+        Adopt(handle, origin, canSeedName: true);
         return Need(created, "words");
     }, ct);
 

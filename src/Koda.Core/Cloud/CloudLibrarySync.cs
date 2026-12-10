@@ -82,6 +82,36 @@ public sealed partial class CloudAccount
         library.ApplyCloudHistory(_folder, view, _replica.VisibleHistory(), clears);
     }
 
+    private string? RemoteProfileName()
+    {
+        var items = _replica.Snapshot("profile")["items"]!.AsArray();
+        var row = items.OfType<JsonObject>().FirstOrDefault(x => Str(x, "k") == "name");
+        var name = row?["v"] is JsonObject value ? Str(value, "name") : null;
+        return name is not null && System.Text.Encoding.UTF8.GetByteCount(name) is >= 1 and <= 64 ? name : null;
+    }
+
+    private void StageProfileName(string name)
+    {
+        // A joining device must take the account name before it can publish a local rename.
+        if (!_canSeedName && _profileNameMirror is null) return;
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var title = DeviceName(name);
+        if (title != _profileNameMirror && title != RemoteProfileName())
+        {
+            WriteChange("profile", "name", new JsonObject { ["name"] = title });
+            Save();
+        }
+    }
+
+    private void ApplyProfileName(string localName, Func<string, string, bool> adopt)
+    {
+        if (RemoteProfileName() is not { } remote) return;
+        if (!adopt(localName, remote)) return;
+        _profileNameMirror = remote;
+        _canSeedName = false;
+        Save();
+    }
+
     private static JsonObject? Readable(string key, JsonNode? value)
     {
         if (value is null) return null;

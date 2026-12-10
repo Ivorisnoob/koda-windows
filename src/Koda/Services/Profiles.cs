@@ -117,7 +117,7 @@ public static class Profiles
             try
             {
                 credentials.Write(null);
-                new CredentialStore(CloudDialog.CredentialTarget(id)).Write(null);
+                new CredentialStore(ProfileRoster.CloudCredentialTarget(profile)).Write(null);
             }
             catch (Exception)
             {

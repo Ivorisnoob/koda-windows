@@ -69,6 +69,36 @@ try
     Require((await receiver.ReadSharedPlaylistsAsync(token)).Any(row => row?["name"]?.GetValue<string>() == "Smoke playlist"),
         "mergeable playlist crosses devices");
 
+    var firstName = "First listener";
+    var secondName = "Joining device's local label";
+    await source.SyncProfilePreviewAsync(ownLibrary, () => firstName, (expected, remote) =>
+    {
+        if (firstName != expected) return false;
+        firstName = remote;
+        return true;
+    }, token);
+    await receiver.SyncProfilePreviewAsync(otherLibrary, () => secondName, (expected, remote) =>
+    {
+        if (secondName != expected) return false;
+        secondName = remote;
+        return true;
+    }, token);
+    Require(secondName == firstName && firstName == "First listener", "joining device inherits the Cloud profile name");
+
+    var otherSong = item with { Id = "smokeTwo", Title = "Second track" };
+    var fromWindows = ownLibrary.CreatePlaylist("Original name", [item, otherSong]);
+    await source.SyncLibraryPreviewAsync(ownLibrary, token);
+    await receiver.SyncLibraryPreviewAsync(otherLibrary, token);
+    Require(otherLibrary.UserPlaylist(fromWindows.Id)?.Songs.Length == 2, "Windows library playlist reaches another library");
+    ownLibrary.RenamePlaylist(fromWindows.Id, "Name from device one");
+    otherLibrary.MoveSongs([0], 2, fromWindows.Id);
+    await source.SyncLibraryPreviewAsync(ownLibrary, token);
+    await receiver.SyncLibraryPreviewAsync(otherLibrary, token);
+    await source.SyncLibraryPreviewAsync(ownLibrary, token);
+    var merged = ownLibrary.UserPlaylist(fromWindows.Id);
+    Require(merged?.Name == "Name from device one" && merged.Songs[0].Id == otherSong.Id,
+        "concurrent rename and reorder both survive through the shared CRDT");
+
     var incoming = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
     var liveOne = new CloudLive(source, (_, _) => Task.CompletedTask);
     var liveTwo = new CloudLive(receiver, (frame, _) =>

@@ -139,9 +139,9 @@ another device using a code or pasted link, recover it, and manage its device li
 words. Keys are kept separately for each Windows profile in Credential Manager.
 
 This is not Cloud parity yet. You can manually sync likes, saved albums and playlists, followed
-artists, and (if enabled in Settings) play history. Background sync, your own playlists, Keep
-Offline Everywhere, profile-name sync, live controls and playback handoff, Send to Device
-(including offline delivery), and QR camera pairing are not enabled in this build. Do not use
+artists, your own playlists, profile name, and (if enabled in Settings) play history. Background
+sync, Keep Offline Everywhere, live controls and playback handoff, Send to Device (including
+offline delivery), and QR camera pairing are not enabled in this build. Do not use
 this preview as the only device on an account or as the only copy of any Cloud data.
 
 Build the native DLL from an up-to-date stable Rust toolchain and Visual Studio's MSVC workload,

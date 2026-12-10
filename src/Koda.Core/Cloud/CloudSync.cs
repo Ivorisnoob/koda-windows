@@ -44,6 +44,9 @@ public sealed partial class CloudAccount
     private JsonArray _opaqueChanges = new();
     private JsonObject _likesMirror = new();
     private long? _historyJoinedAt;
+    private string? _profileNameMirror;
+    private JsonObject _playlistMirror = new();
+    private bool _playlistsAttached;
     private readonly HashSet<string> _restored = new(StringComparer.Ordinal);
     private HashSet<string> _serverCollections = new(StringComparer.Ordinal);
     private long _statusAt;
@@ -56,6 +59,10 @@ public sealed partial class CloudAccount
         _opaqueChanges = saved?["opaque_changes"]?.DeepClone().AsArray() ?? new();
         _likesMirror = saved?["likes_mirror"]?.DeepClone().AsObject() ?? new();
         _historyJoinedAt = saved?["history_joined_at"]?.GetValue<long>();
+        _profileNameMirror = saved?["profile_name_mirror"]?.GetValue<string>();
+        _canSeedName = saved?["profile_name_seed"]?.GetValue<bool>() == true;
+        _playlistMirror = saved?["playlist_mirror"]?.DeepClone().AsObject() ?? new();
+        _playlistsAttached = saved?["playlists_attached"]?.GetValue<bool>() == true;
         _restored.Clear();
         _serverCollections.Clear();
         _statusAt = 0;
@@ -78,6 +85,8 @@ public sealed partial class CloudAccount
             ["opaque_changes"] = _opaqueChanges.DeepClone(),
             ["likes_mirror"] = _likesMirror.DeepClone(),
             ["history_joined_at"] = _historyJoinedAt,
+            ["profile_name_mirror"] = _profileNameMirror, ["profile_name_seed"] = _canSeedName,
+            ["playlist_mirror"] = _playlistMirror.DeepClone(), ["playlists_attached"] = _playlistsAttached,
             ["restored"] = new JsonArray(_restored.OrderBy(n => n, StringComparer.Ordinal).Select(n => (JsonNode?)JsonValue.Create(n)).ToArray()),
         };
     }
@@ -151,9 +160,13 @@ public sealed partial class CloudAccount
     /// <summary>Manually synchronize saved items and listening history in the Windows preview.</summary>
     public Task SyncLibraryPreviewAsync(Library library, CancellationToken ct = default) => SynchronizeReplicaAsync(library, ct);
 
+    public Task SyncProfilePreviewAsync(Library library, Func<string> readName, Func<string, string, bool> adoptName,
+        CancellationToken ct = default) => SynchronizeReplicaAsync(library, ct, readName, adoptName);
+
     internal Task SynchronizeReplicaAsync(CancellationToken ct = default) => SynchronizeReplicaAsync(null, ct);
 
-    internal Task SynchronizeReplicaAsync(Library? library, CancellationToken ct = default) => Serial(async () =>
+    private Task SynchronizeReplicaAsync(Library? library, CancellationToken ct, Func<string>? readName = null,
+        Func<string, string, bool>? adoptName = null) => Serial(async () =>
     {
         try
         {
@@ -169,8 +182,13 @@ public sealed partial class CloudAccount
             if (view is not null && _serverCollections.Contains("likes")) StageLibraryLikes(view);
             if (view is not null && _serverCollections.Contains("history") && Settings.Current.SavesListeningHistory)
                 StageLibraryHistory(view);
+            if (view is not null && _playlistsAttached && _serverCollections.Contains("playlists")) StageLibraryPlaylists(view);
+            var localName = readName?.Invoke();
+            if (localName is not null && _serverCollections.Contains("profile")) StageProfileName(localName);
             await PushPending(token, ct);
             await PullPages(token, ct);
+            if (localName is not null && adoptName is not null && _serverCollections.Contains("profile"))
+                ApplyProfileName(localName, adoptName);
             if (view is not null && _serverCollections.Contains("likes")) ApplyLibraryLikes(library!, view);
             if (view is not null && _serverCollections.Contains("history") && Settings.Current.SavesListeningHistory)
                 ApplyLibraryHistory(library!, view);
@@ -178,8 +196,20 @@ public sealed partial class CloudAccount
             {
                 Playlists("playlists.convert", new() { ["account"] = Handle, ["now_ms"] = Now });
                 Save();
-                await PushPending(token, ct);
             }
+            if (view is not null && _serverCollections.Contains("playlists"))
+            {
+                // First-time import runs only after restoring all collections and completing the
+                // pull, so an older local import cannot overwrite an already-synced same UUID.
+                if (!_playlistsAttached)
+                {
+                    ImportLocalPlaylists(view);
+                    _playlistsAttached = true;
+                    Save();
+                }
+                ApplyLibraryPlaylists(library!, view);
+            }
+            await PushPending(token, ct);
             var ack = Account("account.ack");
             if (Str(ack, "body") is not null)
             {
