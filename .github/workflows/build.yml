@@ -77,3 +77,20 @@ jobs:
             if (-not $server.HasExited) { Stop-Process -Id $server.Id }
             if (Test-Path $env:KODA_CLOUD_DATA_DIR) { Remove-Item -LiteralPath $env:KODA_CLOUD_DATA_DIR -Recurse -Force }
           }
+
+      - name: Publish an unsigned portable QA build
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          dotnet publish src/Koda/Koda.csproj -p:Platform=x64 -r win-x64 --configuration Release --self-contained true "-p:KodaCloudClientPath=$env:RUNNER_TEMP/koda-cloud-native/koda_client.dll" --output "$env:RUNNER_TEMP/koda-windows-qa"
+          if ($LASTEXITCODE -ne 0) { throw 'The portable QA build failed.' }
+          foreach ($file in ('Koda.exe', 'Koda.pri', 'koda_client.dll')) {
+            if (-not (Test-Path "$env:RUNNER_TEMP/koda-windows-qa/$file")) { throw "QA build is missing $file." }
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: Koda-Windows-x64-Cloud-QA
+          path: ${{ runner.temp }}/koda-windows-qa
+          retention-days: 7

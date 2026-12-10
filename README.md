@@ -155,6 +155,22 @@ then pass it to the app build (CI and the release script do this automatically):
 dotnet build src\Koda\Koda.csproj -p:Platform=x64 "-p:KodaCloudClientPath=$PWD/artifacts/native/x64/koda_client.dll"
 ```
 
+### Release checks for Koda Cloud
+
+Use the PR’s unsigned portable Windows x64 artifact, a current iKoda or Android beta, and a
+**disposable** Cloud account. The automated check starts a local server and uses the real Rust
+DLL; it does not drive the WinUI, audio devices, or a phone.
+
+| Candidate | Verify across devices |
+|---|---|
+| Pairing | Windows → phone by QR, then phone → Windows by camera and typed code. Verify six digits; decline mismatched digits and confirm no device was added. Restart Windows; its existing device should reopen. |
+| Library | Add/unlike a song, save/unsave an album or playlist, follow/unfollow an artist. Restart one device and check that neither deleted items nor another Windows profile’s changes reappear. |
+| History and playlists | Play a song, delete one play, then check both devices. Rename a playlist on one and reorder it offline on the other; reconnect and check both edits survive without duplicates. Check history disabled. |
+| Offline | Mark an own playlist, saved playlist and saved album from either side. Confirm Windows waits on a metered connection, downloads on unmetered, and retains manual and overlapping downloads when a mark is removed. |
+| Live and handoff | Test play/pause, seek, skip and volume in both directions, including a brief reconnect. Play Here must carry position, queue, repeat and shuffle; the source pauses only after acknowledgement, and history and Last.fm count one play. On a failed transfer the source should keep playing. |
+| Send to Device | Play and open a song and a collection with both devices online. Repeat offline; check once-only delivery, an old Play request opens instead, and valid late messages don’t start unexpectedly. |
+| Recovery and removal | On the disposable account only, recover with the 24 words, replace them, remove a device, confirm it can’t sign back in, and exercise restoring state onto a new device. |
+
 ## Building from source
 
 You need Windows 11 (22H2 or newer) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
