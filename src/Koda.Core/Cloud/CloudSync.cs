@@ -197,6 +197,7 @@ public sealed partial class CloudAccount
                 Playlists("playlists.convert", new() { ["account"] = Handle, ["now_ms"] = Now });
                 Save();
             }
+            if (view is not null && _serverCollections.Contains("keep_offline")) ClearUnsavedOfflineMarks();
             if (view is not null && _serverCollections.Contains("playlists"))
             {
                 // First-time import runs only after restoring all collections and completing the

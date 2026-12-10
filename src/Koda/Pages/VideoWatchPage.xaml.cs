@@ -446,6 +446,13 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
     {
         SettingsMenu.Items.Clear();
 
+        if (Player.Current is { } current)
+        {
+            var send = new MenuFlyoutItem { Text = "Send to Device…", Icon = new FontIcon { Glyph = "\uE8B6" } };
+            send.Click += async (_, _) => await CloudSendDialog.ShowAsync(new("video", current.Id, current.Title,
+                current.Channel?.Name ?? "", current.Thumbnail?.Url.ToString(), current.Duration is { } duration ? (long)(duration * 1000) : null));
+            SettingsMenu.Items.Add(send);
+        }
         var quality = new MenuFlyoutSubItem { Text = "Quality", Icon = new FontIcon { Glyph = "" } };
         quality.Items.Add(QualityItem("Auto", 0));
         foreach (var height in Player.Qualities.Select(q => q.Height).Distinct())

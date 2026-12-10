@@ -12,7 +12,6 @@ namespace Koda.Pages;
 internal sealed class CloudDialog
 {
     private readonly CloudAccount _cloud;
-    private readonly Guid _profileId;
     private readonly CancellationTokenSource _closed = new();
     private readonly StackPanel _panel = new() { MinWidth = 340, Spacing = 8 };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
@@ -23,9 +22,7 @@ internal sealed class CloudDialog
 
     private CloudDialog(XamlRoot root)
     {
-        var profile = Profiles.Roster.Active;
-        _profileId = profile.Id;
-        _cloud = new(Profiles.ActiveFolder, new CredentialStore(ProfileRoster.CloudCredentialTarget(profile)));
+        _cloud = CloudHost.ActiveAccount;
         _panel.Children.Add(_status);
         _panel.Children.Add(_actions);
         _dialog = new ContentDialog
@@ -44,7 +41,6 @@ internal sealed class CloudDialog
         finally
         {
             view._closed.Cancel();
-            await view._cloud.DisposeAsync();
             view._closed.Dispose();
         }
     }
@@ -89,6 +85,7 @@ internal sealed class CloudDialog
         }
 
         _status.Text = "Connected to " + Read(info, "origin");
+        if (CloudHost.LastStatus is { } status) _status.Text += "\n" + status;
         var list = info["devices"]?.AsArray();
         foreach (var node in list ?? new JsonArray())
         {
@@ -100,6 +97,8 @@ internal sealed class CloudDialog
             var platform = Read(device, "platform") ?? "windows";
             var isHere = id == Read(info, "device_id");
             _actions.Children.Add(Label($"{name} ({platform})" + (isHere ? " · This PC" : "")));
+            if (!isHere && CloudHost.Devices.Any(d => d.Id == id && d.Online))
+                Add("Control " + name, () => Control(id, name));
             Add("Rename " + name, () => Rename(id, name, platform));
             if (!isHere)
                 Add("Remove " + name, () => ConfirmAction($"Remove {name}?", "This device won't receive future Cloud changes.",
@@ -129,26 +128,24 @@ internal sealed class CloudDialog
             "This merges your likes, saved items, followed artists, playlists and profile name with the Cloud account. Play history syncs only if enabled in Settings. Downloads and playback controls are not enabled in this preview.",
             async () =>
             {
-                await _cloud.SyncProfilePreviewAsync(App.Library,
-                    () => Profiles.Roster.Profile(_profileId)?.DisplayName ?? "",
-                    (expected, remote) =>
-                    {
-                        if (Profiles.Roster.ActiveId != _profileId || Profiles.Roster.Active.DisplayName != expected) return false;
-                        Profiles.Roster.Update(_profileId, profile => profile.Name = remote);
-                        return true;
-                    }, ct);
+                await CloudHost.SyncNowAsync(ct);
                 await Load();
                 _status.Text += " · Library synced";
             }));
+        Add(CloudHost.BackgroundEnabled ? "Turn off background sync" : "Turn on background sync", async () =>
+        {
+            await CloudHost.ToggleBackgroundAsync(!CloudHost.BackgroundEnabled, ct);
+            await Load();
+        });
         Add("Add another device", AddDevice);
         Add("Replace recovery words", () => ConfirmAction("Replace the recovery words?",
             "The old words stop working. Save the new words when they appear.",
             async () => ShowWords(await _cloud.ReplaceRecoveryWordsAsync(ct))));
         Add("Disconnect this PC", () => ConfirmAction("Disconnect this PC?", "This keeps the Cloud account and local library.",
-            async () => { await _cloud.DisconnectAsync(ct); await Load(); }));
+            async () => { await CloudHost.StopBackgroundAsync(); await _cloud.DisconnectAsync(ct); await Load(); }));
         Add("Delete Cloud account", () => ConfirmAction("Delete the Cloud account on every device?",
             "The Cloud account and its synced data will be permanently deleted. Your local library stays on this PC.",
-            async () => { await _cloud.DeleteCloudAccountAsync(ct); await Load(); }));
+            async () => { await _cloud.DeleteCloudAccountAsync(ct); await CloudHost.StopBackgroundAsync(); await Load(); }));
     }
 
     private static string? Read(JsonObject j, string key) => j[key]?.GetValue<string>();
@@ -160,6 +157,35 @@ internal sealed class CloudDialog
         _actions.Children.Add(Label(detail));
         Add("Cancel", Load);
         Add("Confirm", action);
+        return Task.CompletedTask;
+    }
+
+    private Task Control(string deviceId, string name)
+    {
+        _actions.Children.Clear();
+        var playing = CloudHost.Devices.FirstOrDefault(d => d.Id == deviceId)?.NowPlaying;
+        _status.Text = playing is null ? name : $"{name} · {playing}";
+        async Task Command(string action, long amount = 0)
+        {
+            _status.Text = $"{name} · Waiting for response…";
+            _status.Text = await CloudHost.ControlDeviceAsync(deviceId, action, amount);
+        }
+        Add("Play Here", async () =>
+        {
+            _status.Text = $"{name} · Moving playback…";
+            _status.Text = await CloudHost.PlayHereAsync(deviceId);
+        });
+        Add("Play", () => Command("play"));
+        Add("Pause", () => Command("pause"));
+        Add("Previous", () => Command("previous"));
+        Add("Next", () => Command("next"));
+        var seconds = new NumberBox { Header = "Seek to (seconds)", Minimum = 0, Maximum = 604800, Value = 0 };
+        _actions.Children.Add(seconds);
+        Add("Seek", () => double.IsFinite(seconds.Value) ? Command("seek", (long)(1000 * seconds.Value)) : Task.CompletedTask);
+        var volume = new NumberBox { Header = "Volume (%)", Minimum = 0, Maximum = 100, Value = 50 };
+        _actions.Children.Add(volume);
+        Add("Set volume", () => double.IsFinite(volume.Value) ? Command("set_volume", (long)volume.Value) : Task.CompletedTask);
+        Add("Back", Load);
         return Task.CompletedTask;
     }
 

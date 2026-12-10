@@ -164,6 +164,36 @@ public sealed partial class Library
         AnnounceCloudLibraryChange();
     }
 
+    public void AddCloudHeard(Song song, DateTimeOffset startedAt, long heard)
+    {
+        if (!Settings.Current.SavesListeningHistory) return;
+        lock (_lock)
+        {
+            var index = _history.FindIndex(p => p.Song.Id == song.Id && p.Date.ToUnixTimeMilliseconds() == startedAt.ToUnixTimeMilliseconds());
+            if (index < 0 || _history[index].HeardMilliseconds >= heard) return;
+            _history[index] = _history[index] with { HeardMilliseconds = heard };
+        }
+        // The normal playback flush writes it with the rest of the play.
+    }
+
+    public void ContinueCloudPlay(Song song, DateTimeOffset startedAt, long heard)
+    {
+        if (!Settings.Current.SavesListeningHistory) return;
+        lock (_lock)
+        {
+            var index = _history.FindIndex(p => p.Song.Id == song.Id && p.Date.ToUnixTimeMilliseconds() == startedAt.ToUnixTimeMilliseconds());
+            if (index < 0)
+            {
+                if (heard < 15_000) return;
+                _history.Add(PlayEvent.New(song, startedAt) with { HeardMilliseconds = heard });
+                _history.Sort((a, b) => b.Date.CompareTo(a.Date));
+                if (_history.Count > HistoryLimit) _history.RemoveRange(HistoryLimit, _history.Count - HistoryLimit);
+            }
+            else _history[index] = _history[index] with { HeardMilliseconds = Math.Max(_history[index].HeardMilliseconds, heard) };
+        }
+        ScheduleHistorySave();
+    }
+
     private static bool Update<T>(List<T> items, string id, JsonNode? json, Func<T, string> key) where T : class
     {
         var index = items.FindIndex(item => key(item) == id);

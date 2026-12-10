@@ -23,7 +23,7 @@ namespace Koda.Playback;
 /// the standby is the same song again, from its start); with crossfade off it starts the
 /// moment the current one ends, without the gap a fresh resolve would leave.
 /// </summary>
-public sealed class PlaybackService
+public sealed partial class PlaybackService
 {
     public static PlaybackService Instance { get; } = new();
 
@@ -193,8 +193,12 @@ public sealed class PlaybackService
         var sounding = _player.State == MediaPlayerState.Playing;
         if (_queue.Current is { } item && sounding)
         {
-            App.Library.AddListening(0.5, item.Song);
-            ItemHeard?.Invoke(item, 0.5);
+            if (CanCountCloudPlay(item.Id))
+            {
+                App.Library.AddListening(0.5, item.Song);
+                CountCloudHeard(item);
+                ItemHeard?.Invoke(item, 0.5);
+            }
 
             // A retried song that has played well for a while has earned another retry: a
             // stall much later in a long song is a new problem, not the same one again.
@@ -353,7 +357,7 @@ public sealed class PlaybackService
             return;
         }
 
-        _queue.Append(songs);
+        _queue.Append(songs, handQueued: true);
         QueueEdited();
         if (announce) StatusRaised?.Invoke(StatusTone.Pacing, songs.Count == 1 ? $"Added to queue: {songs[0].Title}" : $"Added {songs.Count} songs to the queue");
     }
@@ -376,7 +380,9 @@ public sealed class PlaybackService
         else if (!_loaded)
         {
             // After a relaunch the song is shown but not loaded; Play loads it where it was.
-            _ = PlayCurrentAsync(resumeAt: _resumeAt, fade: false);
+            if (_cloudPausedCarry == _queue.Current?.Id && _cloudInherited is { } carry)
+                _ = AcceptCloudHandoffAsync(_queue, _resumeAt, true, carry, CancellationToken.None);
+            else _ = PlayCurrentAsync(resumeAt: _resumeAt, fade: false);
         }
         else if (EnsureOutput())
         {
@@ -765,7 +771,7 @@ public sealed class PlaybackService
     /// <summary>What every new play of a song does once its audio is in the player.</summary>
     private void BeganSong(Song song)
     {
-        App.Library.RecordPlay(song);
+        StartCloudHistory(song);
         App.Library.Flush(); // the listening time of the finished song is on disk now
         TrackChanged?.Invoke(); // the exact duration is known now
         PlayStateChanged?.Invoke();
@@ -815,7 +821,9 @@ public sealed class PlaybackService
         }
 
         _reportedGeneration = _generation;
-        ItemStarted?.Invoke(item);
+        if (_cloudInherited is not null)
+            App.LastFm.ContinueCloudPlay(item.Id, _cloudStartedAt, _cloudHeard / 1000d, _cloudInherited.Scrobbled);
+        else ItemStarted?.Invoke(item);
     }
 
     /// <summary>Keep the song that plays next loaded on standby, once the current one is near its

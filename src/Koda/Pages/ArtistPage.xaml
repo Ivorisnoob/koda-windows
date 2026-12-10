@@ -37,6 +37,10 @@
                                         <TextBlock Text="Play" />
                                     </StackPanel>
                                 </Button>
+                                <Button Click="OnCloudSendClick" Padding="10,7"
+                                        AutomationProperties.Name="Send to Device" ToolTipService.ToolTip="Send to Device">
+                                    <FontIcon Glyph="&#xE8B6;" FontSize="14" />
+                                </Button>
                                 <Button x:Name="RadioButton" Click="OnRadioClick" Padding="18,7" ToolTipService.ToolTip="Songs like this artist's, without end">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <FontIcon Glyph="&#xE93E;" FontSize="14" />

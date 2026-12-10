@@ -5,3 +5,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Koda.Core.Tests")]
 
 [assembly: InternalsVisibleTo("Koda.Cloud.Smoke")]
+[assembly: InternalsVisibleTo("Koda")]

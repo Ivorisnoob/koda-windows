@@ -86,6 +86,29 @@ public class DownloadsTests
         Assert.Equal(Downloads.Phase.Downloaded, downloads.StateOf(song).Phase);
     }
 
+    [Fact]
+    public async Task UnkeepingDoesNotRemoveManualOrOtherProfileDownloads()
+    {
+        var directory = Path.Combine(Fixtures.Scratch, $"downloads-owners-{Guid.NewGuid():N}");
+        var store = new AudioStore(directory);
+        using var downloads = new Downloads(store, (id, _) => Task.FromResult(Stream(id)), _ => Task.CompletedTask,
+            new RangedServer(), Path.Combine(directory, "ownership.json"));
+        var manual = Song("song0000006");
+        var shared = Song("song0000007");
+        var only = Song("song0000008");
+        downloads.SetCloudCollection("one|album:c", [manual, shared, only]);
+        downloads.SetCloudCollection("two|own:b", [shared]);
+        await WaitAsync(() => downloads.StateOf([manual, shared, only]).Phase == Downloads.Phase.Downloaded);
+        downloads.Download([manual]); // This already-downloaded track now has an explicit manual owner.
+        downloads.RemoveMissingCloudCollections("one|", new HashSet<string>());
+        Assert.Equal(Downloads.Phase.Downloaded, downloads.StateOf(manual).Phase);
+        Assert.Equal(Downloads.Phase.Downloaded, downloads.StateOf(shared).Phase);
+        Assert.Equal(Downloads.Phase.None, downloads.StateOf(only).Phase);
+        downloads.SetCloudCollection("two|own:b", []);
+        Assert.Equal(Downloads.Phase.None, downloads.StateOf(shared).Phase);
+        Assert.Equal(Downloads.Phase.Downloaded, downloads.StateOf(manual).Phase);
+    }
+
     private static async Task WaitAsync(Func<bool> done)
     {
         for (var i = 0; i < 250 && !done(); i++) await Task.Delay(20);

@@ -1,3 +1,4 @@
+using Koda.Core.Cloud;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -325,11 +326,11 @@ public sealed partial class Library
     // MARK: Collections
 
     public bool IsSavedAlbum(string id) { lock (_lock) return _s.Albums.Exists(a => a.Id == id); }
-    public bool IsSavedPlaylist(string id) { lock (_lock) return _s.Playlists.Exists(p => p.Id == id); }
+    public bool IsSavedPlaylist(string id) { lock (_lock) return _s.Playlists.Exists(p => CloudLibraryCodec.NormalizePlaylist(p.Id) == CloudLibraryCodec.NormalizePlaylist(id)); }
     public bool IsSavedArtist(string id) { lock (_lock) return _s.Artists.Exists(a => a.Id == id); }
 
     public void ToggleSave(AlbumSummary album) => Edit(s => Toggle(s.Albums, album, a => a.Id));
-    public void ToggleSave(PlaylistSummary playlist) => Edit(s => Toggle(s.Playlists, playlist, p => p.Id));
+    public void ToggleSave(PlaylistSummary playlist) => Edit(s => Toggle(s.Playlists, playlist, p => CloudLibraryCodec.NormalizePlaylist(p.Id)));
     public void ToggleSave(ArtistSummary artist) => Edit(s => Toggle(s.Artists, artist, a => a.Id));
 
     private static void Toggle<T>(List<T> list, T item, Func<T, string> id)

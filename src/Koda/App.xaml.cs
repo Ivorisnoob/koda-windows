@@ -31,7 +31,8 @@ public partial class App : Application
     public static Koda.Core.Storage.Downloads Downloads { get; } = new(
         AudioStore,
         (id, cancellation) => Koda.Services.EngineHost.Music.StreamAsync(id, cancellation),
-        id => Koda.Services.EngineHost.Music.StreamFailedAsync(id));
+        id => Koda.Services.EngineHost.Music.StreamFailedAsync(id),
+        ownershipFile: Path.Combine(DataDirectory, "download-ownership.json"));
 
     /// <summary>Scrobbling to Last.fm: the queue in the data root, the sign-in in the Windows
     /// Credential Manager, so neither a copied data folder nor a backup carries the account.</summary>
@@ -164,6 +165,7 @@ public partial class App : Application
         // Program/SingleInstance: show the window the listener already has. The
         // callback arrives on a pool thread, so everything UI happens on ours.
         var dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        Koda.Services.CloudHost.Start(dispatcher);
         Koda.Interop.SingleInstance.SetHandler(() => dispatcher.TryEnqueue(() =>
         {
             Shell?.ShowFromTray();

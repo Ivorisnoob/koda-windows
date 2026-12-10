@@ -99,6 +99,29 @@ try
     Require(merged?.Name == "Name from device one" && merged.Songs[0].Id == otherSong.Id,
         "concurrent rename and reorder both survive through the shared CRDT");
 
+    ownLibrary.ToggleSave(new AlbumSummary("offlineAlbum", "Offline fixture", "", [], null, null, null));
+    await source.SyncLibraryPreviewAsync(ownLibrary, token);
+    await source.SetOfflineMarkAsync("album:offlineAlbum", true, token);
+    await source.SetOfflineMarkAsync("own:" + fromWindows.Id.ToString().ToUpperInvariant(), true, token);
+    await source.SyncLibraryPreviewAsync(ownLibrary, token);
+    await receiver.SyncLibraryPreviewAsync(otherLibrary, token);
+    var marks = await receiver.ReadOfflineMarksAsync(token);
+    Require(marks.Contains("album:offlineAlbum") && marks.Contains("own:" + fromWindows.Id.ToString().ToUpperInvariant()),
+        "saved-album and own-playlist offline marks cross devices");
+    otherLibrary.ToggleSave(otherLibrary.Albums.Single(x => x.Id == "offlineAlbum"));
+    await receiver.SyncLibraryPreviewAsync(otherLibrary, token);
+    await source.SyncLibraryPreviewAsync(ownLibrary, token);
+    Require(!(await source.ReadOfflineMarksAsync(token)).Contains("album:offlineAlbum"),
+        "unsaving an album removes its offline mark on the other device");
+
+    await source.QueueDeliveryAsync(Text(receiverInfo, "device_id"), "open_item",
+        new CloudItem("song", item.Id, item.Title, item.ArtistLine, null, null), token);
+    await source.SyncLibraryPreviewAsync(ownLibrary, token);
+    await receiver.SyncLibraryPreviewAsync(otherLibrary, token);
+    Require((await receiver.TakeInboxAsync(token)).Single().Item.Id == item.Id, "offline send is delivered to its target");
+    Require((await receiver.TakeInboxAsync(token)).Count == 0, "offline sends are consumed at most once");
+    await receiver.SyncLibraryPreviewAsync(otherLibrary, token);
+
     var incoming = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
     var liveOne = new CloudLive(source, (_, _) => Task.CompletedTask);
     var liveTwo = new CloudLive(receiver, (frame, _) =>

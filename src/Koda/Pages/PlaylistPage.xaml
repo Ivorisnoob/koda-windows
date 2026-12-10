@@ -47,6 +47,15 @@
                                     </StackPanel>
                                 </Button>
                                 <controls:DownloadButton x:Name="DownloadButton" />
+                                <Button Click="OnCloudSendClick" Padding="10,7"
+                                        AutomationProperties.Name="Send to Device" ToolTipService.ToolTip="Send to Device">
+                                    <FontIcon Glyph="&#xE8B6;" FontSize="14" />
+                                </Button>
+                                <Button Click="OnCloudOfflineClick" Padding="10,7"
+                                        AutomationProperties.Name="Keep Offline Everywhere"
+                                        ToolTipService.ToolTip="Keep Offline Everywhere">
+                                    <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                </Button>
                                 <Button x:Name="SaveButton" Click="OnSaveClick" Padding="10,7" ToolTipService.ToolTip="Save to Library">
                                     <FontIcon x:Name="SaveIcon" Glyph="&#xEB51;" FontSize="14" />
                                 </Button>
