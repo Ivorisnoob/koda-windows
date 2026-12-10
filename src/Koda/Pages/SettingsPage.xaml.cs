@@ -43,6 +43,11 @@ public sealed partial class SettingsPage : Page
         _dividerStyle = (Style)Resources["SettingsDivider"];
     }
 
+    private async void OnCloudClick(object sender, RoutedEventArgs e)
+    {
+        if (XamlRoot is not null) await CloudDialog.ShowAsync(XamlRoot);
+    }
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);

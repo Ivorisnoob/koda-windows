@@ -131,6 +131,26 @@ Last.fm and YouTube Music sign-ins are kept in the Windows Credential Manager on
 the data folder or a backup. The account's name and what the library last saw on YouTube Music live
 in `account.json` and `account-mirror.json` in the data folder.
 
+## Koda Cloud (work in progress)
+
+This branch starts the Windows port of Koda Cloud. It uses the same pinned Rust protocol client as
+Android and iKoda. Settings → Koda Cloud lets a Windows profile create an account, pair with
+another device using a code or pasted link, recover it, and manage its device list and recovery
+words. Keys are kept separately for each Windows profile in Credential Manager.
+
+This is not Cloud parity yet. Library and history sync, snapshot restore, merging playlists,
+Keep Offline Everywhere, profile-name sync, live controls and playback handoff, Send to Device
+(including offline delivery), and QR camera pairing are not enabled in this build. Do not use
+this preview as the only device on an account or as the only copy of any Cloud data.
+
+Build the native DLL from an up-to-date stable Rust toolchain and Visual Studio's MSVC workload,
+then pass it to the app build (CI and the release script do this automatically):
+
+```powershell
+.\scripts\build-cloud-client.ps1 -Destination "$PWD/artifacts/native/x64"
+dotnet build src\Koda\Koda.csproj -p:Platform=x64 "-p:KodaCloudClientPath=$PWD/artifacts/native/x64/koda_client.dll"
+```
+
 ## Building from source
 
 You need Windows 11 (22H2 or newer) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
