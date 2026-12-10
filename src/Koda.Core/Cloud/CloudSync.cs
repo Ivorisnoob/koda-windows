@@ -41,6 +41,9 @@ public sealed partial class CloudAccount
     internal Task<JsonArray> ReadSharedPlaylistsAsync(CancellationToken ct = default) => Serial(() =>
         Task.FromResult(Playlists("playlists.list")["playlists"]?.DeepClone().AsArray() ?? new JsonArray()), ct);
     private CloudCollections _replica = new();
+    private JsonArray _opaqueChanges = new();
+    private JsonObject _likesMirror = new();
+    private long? _historyJoinedAt;
     private readonly HashSet<string> _restored = new(StringComparer.Ordinal);
     private HashSet<string> _serverCollections = new(StringComparer.Ordinal);
     private long _statusAt;
@@ -50,6 +53,9 @@ public sealed partial class CloudAccount
         ClosePlaylists();
         _playlistState = Str(saved ?? new JsonObject(), "playlist_state");
         _replica = new();
+        _opaqueChanges = saved?["opaque_changes"]?.DeepClone().AsArray() ?? new();
+        _likesMirror = saved?["likes_mirror"]?.DeepClone().AsObject() ?? new();
+        _historyJoinedAt = saved?["history_joined_at"]?.GetValue<long>();
         _restored.Clear();
         _serverCollections.Clear();
         _statusAt = 0;
@@ -69,9 +75,14 @@ public sealed partial class CloudAccount
         {
             ["windows_state_version"] = 1, ["client_state"] = protocol, ["collections"] = collectionStates,
             ["playlist_state"] = _cloudPlaylists is null ? _playlistState : Need(Playlists("playlists.save"), "state"),
+            ["opaque_changes"] = _opaqueChanges.DeepClone(),
+            ["likes_mirror"] = _likesMirror.DeepClone(),
+            ["history_joined_at"] = _historyJoinedAt,
             ["restored"] = new JsonArray(_restored.OrderBy(n => n, StringComparer.Ordinal).Select(n => (JsonNode?)JsonValue.Create(n)).ToArray()),
         };
     }
+
+    internal Task<JsonObject> ReadReplicaAsync(string name, CancellationToken ct = default) => Serial(() => Task.FromResult(_replica.Snapshot(name)), ct);
 
     private async Task ReadCollections(CancellationToken ct)
     {
@@ -93,7 +104,15 @@ public sealed partial class CloudAccount
                 if (Str(change, "collection") is "playlists" or "own_playlists") playlistChanges.Add(change.DeepClone());
             if (playlistChanges.Count > 0) Playlists("playlists.apply", new() { ["changes"] = playlistChanges });
         }
-        foreach (var operation in changes.OfType<JsonObject>()) _replica.Apply(operation);
+        foreach (var operation in changes.OfType<JsonObject>())
+        {
+            var collection = Str(operation, "collection");
+            // The server also advertises collections neither mobile app uses. Preserve any
+            // operations we do not understand rather than interpreting them or compacting them.
+            if (collection is null || !ProjectedCollections.Contains(collection))
+                _opaqueChanges.Add(operation.DeepClone());
+            else _replica.Apply(operation);
+        }
     }
 
     // A local change is queued in the native client and saved together with its projected value.
@@ -102,6 +121,13 @@ public sealed partial class CloudAccount
     {
         await ReadCollections(ct);
         _usesReplica = true;
+        WriteChange(collection, key, value);
+        Save();
+        return true;
+    }, ct);
+
+    private void WriteChange(string collection, string key, JsonNode? value)
+    {
         if (collection == "own_playlists" || !ProjectedCollections.Contains(collection) || !_serverCollections.Contains(collection))
             throw new CloudException("unsupported_collection", "This server doesn't support that Windows Cloud collection.");
         var change = new JsonObject { ["k"] = key, ["v"] = value?.DeepClone() };
@@ -116,15 +142,18 @@ public sealed partial class CloudAccount
         if (CloudCollections.Clock.Read(packet["hlc_ms"], packet["hlc_count"], packet["device_id"]) is not { } clock)
             throw new CloudException("protocol", "Writing a Cloud change didn't return its version.");
         _replica.Apply(collection, change, clock);
-        Save();
-        return true;
-    }, ct);
+    }
 
     /// <summary>
     /// Pull and project the supported collections. Kept separate from the local-library
     /// adapter so a draft cannot change the listener's library before interoperability QA.
     /// </summary>
-    internal Task SynchronizeReplicaAsync(CancellationToken ct = default) => Serial(async () =>
+    /// <summary>Manually synchronize saved items and listening history in the Windows preview.</summary>
+    public Task SyncLibraryPreviewAsync(Library library, CancellationToken ct = default) => SynchronizeReplicaAsync(library, ct);
+
+    internal Task SynchronizeReplicaAsync(CancellationToken ct = default) => SynchronizeReplicaAsync(null, ct);
+
+    internal Task SynchronizeReplicaAsync(Library? library, CancellationToken ct = default) => Serial(async () =>
     {
         try
         {
@@ -134,12 +163,17 @@ public sealed partial class CloudAccount
             await EnsureRotated(token, ct);
             Save();
             await ReadCollections(ct);
-            if (_serverCollections.Except(ProjectedCollections).Any())
-                throw new CloudException("parity_required", "Windows does not yet support all collections on this server.");
             foreach (var name in ProjectedCollections.Where(_serverCollections.Contains))
                 if (!_restored.Contains(name)) await Restore(name, token, ct);
+            var view = library?.CaptureCloudView(_folder);
+            if (view is not null && _serverCollections.Contains("likes")) StageLibraryLikes(view);
+            if (view is not null && _serverCollections.Contains("history") && Settings.Current.SavesListeningHistory)
+                StageLibraryHistory(view);
             await PushPending(token, ct);
             await PullPages(token, ct);
+            if (view is not null && _serverCollections.Contains("likes")) ApplyLibraryLikes(library!, view);
+            if (view is not null && _serverCollections.Contains("history") && Settings.Current.SavesListeningHistory)
+                ApplyLibraryHistory(library!, view);
             if (_serverCollections.Contains("own_playlists"))
             {
                 Playlists("playlists.convert", new() { ["account"] = Handle, ["now_ms"] = Now });
@@ -217,13 +251,15 @@ public sealed partial class CloudAccount
             ApplyOperations(pulled);
             // Stage the replica and cursor together before requesting additional pages.
             Save();
-            if (Flag(pulled, "need_chain"))
+            more = Flag(pulled, "has_more");
+            for (var pass = 0; Flag(pulled, "need_chain"); pass++)
             {
+                if (pass >= 3) throw new CloudException("chain_required", "Cloud data is waiting for a newer account link.");
                 await FetchChain(token, ct);
-                ApplyOperations(Account("account.retry", new() { ["now_ms"] = Now }));
+                pulled = Account("account.retry", new() { ["now_ms"] = Now });
+                ApplyOperations(pulled);
                 Save();
             }
-            more = Flag(pulled, "has_more");
         } while (more);
     }
 

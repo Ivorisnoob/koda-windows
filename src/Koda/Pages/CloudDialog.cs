@@ -78,7 +78,7 @@ internal sealed class CloudDialog
         _actions.Children.Clear();
         if (info is null)
         {
-            _status.Text = "Connect this profile to Koda Cloud. This preview manages accounts and devices; it does not sync your library yet.";
+            _status.Text = "Connect this profile to Koda Cloud. This preview supports account and device setup and manual sync for likes, saved items and history.";
             _actions.Children.Add(_server);
             Add("Create account", async () => ShowWords(await _cloud.CreateAsync(_server.Text, Environment.MachineName, ct)));
             Add("Join an account", Join);
@@ -123,6 +123,14 @@ internal sealed class CloudDialog
                 _actions.Children.Add(Label($"{deviceName}: last seen {detail}"));
             }
         });
+        Add("Sync saved items and history", () => ConfirmAction("Sync this profile’s library?",
+            "This merges likes, saved albums and playlists, and followed artists with the Cloud account. It also merges play history when listening history is enabled. Your own playlists, downloads and playback controls are not enabled in this preview.",
+            async () =>
+            {
+                await _cloud.SyncLibraryPreviewAsync(App.Library, ct);
+                await Load();
+                _status.Text += " · Saved items and history synced";
+            }));
         Add("Add another device", AddDevice);
         Add("Replace recovery words", () => ConfirmAction("Replace the recovery words?",
             "The old words stop working. Save the new words when they appear.",

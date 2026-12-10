@@ -138,8 +138,9 @@ Android and iKoda. Settings → Koda Cloud lets a Windows profile create an acco
 another device using a code or pasted link, recover it, and manage its device list and recovery
 words. Keys are kept separately for each Windows profile in Credential Manager.
 
-This is not Cloud parity yet. Library and history sync, snapshot restore, merging playlists,
-Keep Offline Everywhere, profile-name sync, live controls and playback handoff, Send to Device
+This is not Cloud parity yet. You can manually sync likes, saved albums and playlists, followed
+artists, and (if enabled in Settings) play history. Background sync, your own playlists, Keep
+Offline Everywhere, profile-name sync, live controls and playback handoff, Send to Device
 (including offline delivery), and QR camera pairing are not enabled in this build. Do not use
 this preview as the only device on an account or as the only copy of any Cloud data.
 

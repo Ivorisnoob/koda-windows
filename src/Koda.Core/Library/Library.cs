@@ -22,7 +22,7 @@ public sealed record SongStats(Song Song, int Plays, double Seconds, DateTimeOff
 }
 
 /// <summary>One play, with when it happened: the dated history behind the History page.</summary>
-public sealed record PlayEvent(Guid Id, Song Song, DateTimeOffset Date)
+public sealed record PlayEvent(Guid Id, Song Song, DateTimeOffset Date, long HeardMilliseconds = 0)
 {
     public static PlayEvent New(Song song, DateTimeOffset at) => new(Guid.NewGuid(), song, at);
 }
@@ -79,7 +79,7 @@ public sealed class NotInterested
 /// takes a lock instead, so it may be called from any thread, and raises
 /// <see cref="Changed"/> after each change (off the caller's lock).
 /// </summary>
-public sealed class Library
+public sealed partial class Library
 {
     private const int RecentLimit = 200;
     private const int SearchLimit = 20;
@@ -219,6 +219,7 @@ public sealed class Library
 
     public void ClearHistory()
     {
+        var cutoff = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         Edit(s =>
         {
             s.Recent.Clear();
@@ -228,6 +229,7 @@ public sealed class Library
         lock (_lock)
         {
             _history.Clear();
+            NoteCloudHistoryClear(0, cutoff, null);
         }
 
         ScheduleHistorySave();
@@ -297,7 +299,9 @@ public sealed class Library
             }
 
             songId = _history[index].Song.Id;
+            var timestamp = _history[index].Date.ToUnixTimeMilliseconds();
             _history.RemoveAt(index);
+            if (timestamp >= 0) NoteCloudHistoryClear(timestamp, timestamp, songId);
             remains = _history.Exists(e => e.Song.Id == songId);
         }
 
@@ -538,6 +542,7 @@ public sealed class Library
     /// <summary>The file's shape, field for field the Swift Snapshot, so a backup reads on either platform.</summary>
     private sealed class Snapshot
     {
+        public List<CloudHistoryClear> CloudHistoryClears { get; set; } = [];
         public List<Song> Liked { get; set; } = [];
         public List<AlbumSummary> Albums { get; set; } = [];
         public List<PlaylistSummary> Playlists { get; set; } = [];
@@ -573,6 +578,14 @@ public sealed class Library
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new Iso8601Seconds() },
+    };
+
+    // Unlike backup interchange, on-disk history must retain the wire key's millisecond
+    // precision across restarts. The existing reader accepts old seconds and new fractions.
+    internal static readonly JsonSerializerOptions HistoryDiskOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
     private void Load()
@@ -628,7 +641,7 @@ public sealed class Library
                 lock (_lock)
                 {
                     if (version != _historySaveVersion) return;
-                    text = JsonSerializer.Serialize(_history, Options);
+                    text = JsonSerializer.Serialize(_history, HistoryDiskOptions);
                 }
 
                 WriteHistory(text);
@@ -647,7 +660,7 @@ public sealed class Library
         lock (_lock)
         {
             _historySaveVersion++;
-            text = JsonSerializer.Serialize(_history, Options);
+            text = JsonSerializer.Serialize(_history, HistoryDiskOptions);
         }
 
         WriteHistory(text);
@@ -671,6 +684,7 @@ public sealed class Library
     /// <summary>A file from an older version lacks the newer keys; each missing one starts empty.</summary>
     private static Snapshot Normalized(Snapshot s)
     {
+        s.CloudHistoryClears ??= [];
         s.Liked ??= [];
         s.Albums ??= [];
         s.Playlists ??= [];
