@@ -7,7 +7,7 @@ namespace Koda.Playback;
 
 /// <summary>One occurrence of a song in the queue. The same song can be queued twice, so
 /// anything planned across an await (a skip, a removal, a jump) anchors on this id.</summary>
-public sealed record QueueItem(Guid Id, Song Song)
+public sealed record QueueItem(Guid Id, Song Song, bool HandQueued = false)
 {
     public static QueueItem Of(Song song) => new(Guid.NewGuid(), song);
 }
@@ -68,11 +68,11 @@ public sealed class PlayQueue
     /// <summary>Insert right after the current song, in the order given.</summary>
     public void PlayNext(IReadOnlyList<Song> songs)
     {
-        var added = songs.Select(QueueItem.Of).ToList();
+        var added = songs.Select(song => new QueueItem(Guid.NewGuid(), song, true)).ToList();
         if (added.Count == 0) return;
         if (CurrentIndex is not { } current)
         {
-            Append(songs);
+            Append(songs, handQueued: true);
             return;
         }
 
@@ -84,9 +84,9 @@ public sealed class PlayQueue
     }
 
     /// <summary>Add to the end of the queue.</summary>
-    public void Append(IReadOnlyList<Song> songs)
+    public void Append(IReadOnlyList<Song> songs, bool handQueued = false)
     {
-        var added = songs.Select(QueueItem.Of).ToList();
+        var added = songs.Select(song => new QueueItem(Guid.NewGuid(), song, handQueued)).ToList();
         _items.AddRange(added);
         if (IsShuffled) _unshuffled.AddRange(added.Select(a => a.Id));
         if (CurrentIndex is null && _items.Count > 0) CurrentIndex = 0;
@@ -222,6 +222,22 @@ public sealed class PlayQueue
     }
 
     // MARK: Saving (persistQueue on the Mac)
+
+    internal IReadOnlyList<Guid> UnshuffledOrder => _unshuffled;
+
+    internal static PlayQueue FromCloud(IEnumerable<QueueItem> items, Guid current, RepeatMode repeat, bool shuffled,
+        IEnumerable<Guid> unshuffled)
+    {
+        var queue = new PlayQueue { Repeat = repeat, _items = items.DistinctBy(x => x.Id).ToList() };
+        if (!queue.Jump(current)) throw new ArgumentException("The handed-off queue has no current song.");
+        if (shuffled)
+        {
+            var ids = queue._items.Select(x => x.Id).ToHashSet();
+            queue._unshuffled = unshuffled.Where(ids.Contains).Concat(queue._items.Select(x => x.Id)).Distinct().ToList();
+            queue.IsShuffled = true;
+        }
+        return queue;
+    }
 
     public sealed record Saved(Song[] Songs, int? Current, bool Shuffled, RepeatMode Repeat);
 

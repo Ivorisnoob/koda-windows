@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <None Include="Clients.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

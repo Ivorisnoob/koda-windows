@@ -327,6 +327,16 @@ public sealed class LastFm : IDisposable
         _ = Task.Run(() => NowPlayingAsync(play));
     }
 
+    public bool WasScrobbled(Guid occurrence)
+    {
+        lock (_lock) return _clock.Occurrence == occurrence && _clock.IsSubmitted;
+    }
+
+    public void ContinueCloudPlay(Guid occurrence, DateTimeOffset startedAt, double heard, bool submitted)
+    {
+        lock (_lock) _clock.Continue(occurrence, startedAt, heard, submitted);
+    }
+
     /// <summary><paramref name="seconds"/> more of a song were heard.</summary>
     public void Heard(double seconds, Guid occurrence, Song song)
     {
