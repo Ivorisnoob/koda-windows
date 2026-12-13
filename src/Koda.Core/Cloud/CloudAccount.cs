@@ -5,6 +5,14 @@ using System.Text.Json.Nodes;
 namespace Koda.Core.Cloud;
 
 /// <summary>One local profile's device on one Cloud account. All protocol mutations are serialized.</summary>
+/// <remarks>
+/// Two locks. <c>_gate</c> keeps one account operation (a sync, a pairing, a rename) running at a time,
+/// network included. <c>_state</c> guards the client state and the saved file: an operation holds it
+/// except while it waits on the network (<see cref="Send"/>), so the live connection's sealing, reading
+/// and clock, which need only <c>_state</c>, go on during a sync instead of timing out behind it. A wait
+/// on the network is a point where an operation can already fail and leave its state to the next save,
+/// so a live save there writes nothing a failed sync couldn't.
+/// </remarks>
 public sealed partial class CloudAccount : IAsyncDisposable
 {
     public const string DefaultServer = "https://koda-cloud.ivorisnoob.lol";
@@ -13,6 +21,9 @@ public sealed partial class CloudAccount : IAsyncDisposable
     private readonly ISecretStore _secrets;
     private readonly string _folder;
     private readonly SemaphoreSlim _gate = new(1);
+    private readonly SemaphoreSlim _state = new(1);
+    // Set inside an operation, which holds _state, so Send knows it has the lock to let go of.
+    private static readonly AsyncLocal<bool> InOperation = new();
     private ulong? _account;
     private Uri? _origin;
     private string? _token;
@@ -47,8 +58,25 @@ public sealed partial class CloudAccount : IAsyncDisposable
         args ??= new(); args["account"] = handle ?? Handle;
         return Call(method, args);
     }
-    private Task<byte[]> Send(HttpMethod method, string path, CancellationToken ct, byte[]? body = null, string? token = null, Uri? origin = null)
-        => _http.SendAsync(origin ?? Server, method, path, body, token, ct);
+    private async Task<byte[]> Send(HttpMethod method, string path, CancellationToken ct, byte[]? body = null, string? token = null, Uri? origin = null)
+    {
+        var to = origin ?? Server;
+        if (!InOperation.Value) return await _http.SendAsync(to, method, path, body, token, ct);
+        _state.Release();
+        try { return await _http.SendAsync(to, method, path, body, token, ct); }
+        // Not cancellable: the operation must hold the lock again before it touches state or returns.
+        finally { await _state.WaitAsync(); }
+    }
+
+    /// <summary>Lets the state go while an operation waits on something slow that isn't the network
+    /// (the listener comparing pairing digits).</summary>
+    private async Task<T> Outside<T>(Func<Task<T>> wait)
+    {
+        if (!InOperation.Value) return await wait();
+        _state.Release();
+        try { return await wait(); }
+        finally { await _state.WaitAsync(); }
+    }
 
     private Uri ParseOrigin(string text)
     {
@@ -76,8 +104,27 @@ public sealed partial class CloudAccount : IAsyncDisposable
     private async Task<T> Serial<T>(Func<Task<T>> action, CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
-        try { ObjectDisposedException.ThrowIf(_closed, this); return await action(); }
+        try
+        {
+            await _state.WaitAsync(ct);
+            try
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                InOperation.Value = true;
+                return await action();
+            }
+            finally { InOperation.Value = false; _state.Release(); }
+        }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>A short step on the client state that doesn't wait for a running operation: the live
+    /// connection's. It must not touch the network.</summary>
+    private async Task<T> Live<T>(Func<T> step, CancellationToken ct)
+    {
+        await _state.WaitAsync(ct);
+        try { ObjectDisposedException.ThrowIf(_closed, this); return step(); }
+        finally { _state.Release(); }
     }
 
     private JsonObject Info() => Account("account.info");
@@ -347,7 +394,8 @@ public sealed partial class CloudAccount : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _gate.WaitAsync();
+        await _state.WaitAsync();
         try { if (!_closed) { CloseHandle(); _closed = true; } }
-        finally { _gate.Release(); }
+        finally { _state.Release(); _gate.Release(); }
     }
 }

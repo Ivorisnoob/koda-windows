@@ -53,7 +53,7 @@ public sealed partial class CloudAccount
                         await Send(HttpMethod.Put, MailboxPath() + "/messages", cancel, Body(post), mailboxToken, origin);
                         break;
                     case "digits":
-                        if (!await confirm(Need(output, "digits"), cancel))
+                        if (!await Outside(() => confirm(Need(output, "digits"), cancel)))
                             throw new CloudException("pair_cancelled", "The digits weren't confirmed. Pairing stopped.");
                         await HandleOutputs(Call("pair.confirm", Args()));
                         break;

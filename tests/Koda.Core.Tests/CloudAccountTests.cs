@@ -61,6 +61,38 @@ public sealed class CloudAccountTests : IDisposable
         Assert.Contains("account.close", native.Methods);
     }
 
+    [Fact]
+    public async Task Live_steps_go_on_while_an_operation_waits_on_the_network()
+    {
+        var http = new FakeTransport();
+        await using var account = new CloudAccount(_folder, new MemorySecret(), new FakeNative(), http);
+        await account.CreateAsync("cloud.example", "PC");
+
+        var network = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        http.Hold = network.Task;
+        var usage = account.ReadUsageAsync();
+        Task<JsonObject> second;
+        try
+        {
+            Assert.False(usage.IsCompleted);
+            // A remote command sealed now must not queue behind the operation's request.
+            Assert.Equal(42, await account.LiveServerTimeAsync(default).WaitAsync(TimeSpan.FromSeconds(5)));
+            // Another operation still waits its turn.
+            second = account.ReadUsageAsync();
+            await Task.Delay(50);
+            Assert.False(second.IsCompleted);
+        }
+        finally
+        {
+            // Let the request go however the test went, or closing the account would wait for it.
+            http.Hold = null;
+            network.SetException(new CloudException("offline", "Couldn't reach the server."));
+        }
+        await Assert.ThrowsAsync<CloudException>(() => usage);
+        await Assert.ThrowsAnyAsync<Exception>(() => second);
+        Assert.Equal(42, await account.LiveServerTimeAsync(default).WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
     private sealed class MemorySecret : ISecretStore
     {
         private string? _value;
@@ -82,6 +114,8 @@ public sealed class CloudAccountTests : IDisposable
                 "account.info" => new() { ["origin"] = "https://cloud.example", ["device_id"] = "device" },
                 "account.files" => new() { ["keys"] = "key material", ["state"] = "public device state" },
                 "account.close" => new(),
+                "account.challenge" => new() { ["body"] = "AA==" },
+                "live.server_now" => new() { ["server_ms"] = 42L },
                 _ => throw new InvalidOperationException(method),
             };
         }
@@ -90,12 +124,13 @@ public sealed class CloudAccountTests : IDisposable
     private sealed class FakeTransport : ICloudTransport
     {
         public bool Refuse { get; init; }
+        public Task<byte[]>? Hold { get; set; }
         public List<(Uri origin, string path)> Calls { get; } = new();
         public Task<byte[]> SendAsync(Uri origin, HttpMethod method, string path, byte[]? body, string? token, CancellationToken ct)
         {
             Calls.Add((origin, path));
             if (Refuse) throw new CloudException("registration_closed", "Registration is closed.");
-            return Task.FromResult(Array.Empty<byte>());
+            return Hold ?? Task.FromResult(Array.Empty<byte>());
         }
     }
 }

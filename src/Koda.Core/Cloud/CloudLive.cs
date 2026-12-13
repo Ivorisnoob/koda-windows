@@ -22,26 +22,28 @@ public sealed partial class CloudAccount
         return Convert.FromBase64String(Need(Call("live.hello", new() { ["token"] = await Session(ct) }), "frame"));
     }, ct);
 
-    internal Task<byte[]> LiveClockAsync(CancellationToken ct) => Serial(() =>
-        Task.FromResult(Convert.FromBase64String(Need(Call("live.clock", new() { ["now_ms"] = Now }), "frame"))), ct);
+    // The heartbeat, presence, commands and their answers don't wait for a sync's network calls,
+    // which can take longer than a command's ten seconds (see Live).
+    internal Task<byte[]> LiveClockAsync(CancellationToken ct) => Live(() =>
+        Convert.FromBase64String(Need(Call("live.clock", new() { ["now_ms"] = Now }), "frame")), ct);
 
-    internal Task<long> LiveServerTimeAsync(CancellationToken ct) => Serial(() =>
-        Task.FromResult(Account("live.server_now", new() { ["now_ms"] = Now })["server_ms"]!.GetValue<long>()), ct);
+    internal Task<long> LiveServerTimeAsync(CancellationToken ct) => Live(() =>
+        Account("live.server_now", new() { ["now_ms"] = Now })["server_ms"]!.GetValue<long>(), ct);
 
-    internal Task<byte[]> SealLiveAsync(JsonObject message, string? to, CancellationToken ct) => Serial(() =>
+    internal Task<byte[]> SealLiveAsync(JsonObject message, string? to, CancellationToken ct) => Live(() =>
     {
         var args = new JsonObject { ["message"] = message.DeepClone(), ["now_ms"] = Now };
         if (to is not null) args["to"] = new JsonArray(JsonValue.Create(to));
         var packed = Account("live.send", args);
         Save(); // Persist the counter before publishing the frame.
-        return Task.FromResult(Convert.FromBase64String(Need(packed, "frame")));
+        return Convert.FromBase64String(Need(packed, "frame"));
     }, ct);
 
-    internal Task<JsonObject> DecodeLiveAsync(byte[] bytes, CancellationToken ct) => Serial(() =>
+    internal Task<JsonObject> DecodeLiveAsync(byte[] bytes, CancellationToken ct) => Live(() =>
     {
         var frame = Account("live.read", new() { ["now_ms"] = Now, ["frame"] = B64(bytes) });
         if (Str(frame, "type") == "self" && frame["message"] is not null) Save(); // Persist replay protection before dispatch.
-        return Task.FromResult(frame);
+        return frame;
     }, ct);
 }
 
