@@ -173,8 +173,17 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
         finally { Volatile.Write(ref _running, 0); }
     }
 
-    private static bool StopReason(JsonObject frame) => frame["type"]?.GetValue<string>() == "bye"
-        && frame["reason"]?.GetValue<string>() is "superseded" or "device_removed";
+    /// <summary>Why the server ended the live connection for good, if it did: <c>superseded</c> (this
+    /// device connected again elsewhere) or <c>device_removed</c> (it was taken off the account).</summary>
+    public string? StoppedBy { get; private set; }
+
+    private bool StopReason(JsonObject frame)
+    {
+        if (frame["type"]?.GetValue<string>() != "bye"
+            || frame["reason"]?.GetValue<string>() is not ({ } reason and ("superseded" or "device_removed"))) return false;
+        StoppedBy = reason;
+        return true;
+    }
 
     private void DelayLimit(JsonObject frame)
     {

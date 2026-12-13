@@ -21,10 +21,11 @@ internal static partial class CloudHost
         internal OfferedPlay? Offered;
     }
 
-    internal static async Task<string> PlayHereAsync(string device)
+    /// <summary>Takes over what another device is playing. Null once it plays here, else what went wrong.</summary>
+    internal static async Task<string?> PlayHereAsync(string device)
     {
         var session = Current();
-        if (session.Live is not { } live) return "Turn on background sync to take playback here.";
+        if (session.Live is not { } live) return "Turn on Sync Automatically in Koda Cloud to take playback here.";
         if (session.Requested is not null) return "A handoff is already in progress.";
         var name = session.Devices.GetValueOrDefault(device, "that device");
         var requested = new RequestedPlay(device, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
@@ -38,7 +39,7 @@ internal static partial class CloudHost
             {
                 ["kind"] = "handoff_request", ["nonce"] = requested.Nonce, ["source_device_id"] = device,
             }, device, false, timeout.Token);
-            if (sent && await requested.Result.Task.WaitAsync(timeout.Token)) return $"Playback moved from {name}.";
+            if (sent && await requested.Result.Task.WaitAsync(timeout.Token)) return null;
         }
         catch (OperationCanceledException) { }
         finally { if (session.Requested == requested) session.Requested = null; }
@@ -155,7 +156,7 @@ internal static partial class CloudHost
         {
             var byId = player.Queue.Items.Select(x => x.Song).Concat(App.Library.Liked).Concat(App.Library.Recent)
                 .DistinctBy(song => song.Id).ToDictionary(song => song.Id, StringComparer.Ordinal);
-            var items = new List<QueueItem>();
+            var rows = new List<(Guid Occurrence, string Id, bool HandQueued)>();
             foreach (var row in queue.OfType<JsonObject>())
             {
                 var id = CloudInbox.Text(row, "youtube_id");
@@ -163,9 +164,31 @@ internal static partial class CloudHost
                     || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
                     || !Guid.TryParseExact(CloudInbox.Text(row, "occurrence_id"), "N", out var occurrence))
                     continue;
-                var song = occurrence == current ? ToSong(item) : byId.GetValueOrDefault(id)
-                    ?? new Song(id, id, "", [], null, null, null, false, null);
-                items.Add(new(occurrence, song, row["hand_queued"]?.GetValue<bool>() == true));
+                rows.Add((occurrence, id, row["hand_queued"]?.GetValue<bool>() == true));
+            }
+            // The other device sends only ids: songs this PC hasn't seen are looked up, as Koda for
+            // Android does, around the current one (30 back, 300 ahead) so the lookup stays quick.
+            // A lookup that fails or runs long leaves those songs out rather than showing bare ids.
+            var at = Math.Max(0, rows.FindIndex(r => r.Occurrence == current));
+            var missing = rows.Where((r, i) => i >= at - 30 && i <= at + 300 && r.Occurrence != current
+                && !byId.ContainsKey(r.Id)).Select(r => r.Id).Distinct().ToArray();
+            if (missing.Length > 0)
+            {
+                using var lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
+                lookup.CancelAfter(TimeSpan.FromSeconds(4));
+                try
+                {
+                    foreach (var song in await EngineHost.Music.SongsAsync(missing, lookup.Token))
+                        byId.TryAdd(song.Id, song);
+                }
+                catch (Exception e) when (e is MusicException or HttpRequestException
+                    || e is OperationCanceledException && !token.IsCancellationRequested) { }
+            }
+            var items = new List<QueueItem>();
+            foreach (var (occurrence, id, handQueued) in rows)
+            {
+                var song = occurrence == current ? ToSong(item) : byId.GetValueOrDefault(id);
+                if (song is not null) items.Add(new(occurrence, song, handQueued));
             }
             if (!items.Any(x => x.Id == current)) { request.Result.TrySetResult(false); return; }
             var order = (message["unshuffled_order"]?.AsArray() ?? new JsonArray())

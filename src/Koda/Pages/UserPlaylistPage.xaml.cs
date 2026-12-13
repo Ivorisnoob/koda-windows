@@ -30,7 +30,11 @@ public sealed partial class UserPlaylistPage : Page
         SongMenu.Attach(Tracks, () => _songs, RowActions);
         App.Library.Changed += OnLibraryChanged;
         Unloaded += (_, _) => App.Library.Changed -= OnLibraryChanged;
+        _cloudButtons = CloudButtons.Attach(this, null, CloudOfflineButton,
+            () => _playlist is { } playlist ? "own:" + playlist.Id.ToString().ToUpperInvariant() : null);
     }
+
+    private readonly Action _cloudButtons;
 
     private async void OnCloudOfflineClick(object sender, RoutedEventArgs e)
     {
@@ -38,10 +42,8 @@ public sealed partial class UserPlaylistPage : Page
         if (sender is Button button) button.IsEnabled = false;
         try
         {
-            await CloudHost.ToggleOfflineAsync("own:" + item.Id.ToString().ToUpperInvariant(), () =>
-            {
-
-            });
+            // An own playlist is always in the library; it goes up with the next sync.
+            await CloudHost.ToggleOfflineAsync("own:" + item.Id.ToString().ToUpperInvariant(), () => false);
         }
         catch (Exception error) { App.Shell?.Note(CloudHost.Error(error)); }
         finally { if (sender is Button buttonAgain) buttonAgain.IsEnabled = true; }
@@ -69,6 +71,7 @@ public sealed partial class UserPlaylistPage : Page
             App.Shell?.NavigateRoot(typeof(HomePage));
             return;
         }
+        _cloudButtons();
 
         _songs = playlist.Songs;
         DownloadButton.Title = playlist.Name;

@@ -135,6 +135,7 @@ public sealed partial class MainWindow : Window
         Video.Connect(dispatch);
         Video.StartTimers();
         Video.Changed += () => dispatch.TryEnqueue(UpdateVideoBar);
+        StartCloudBar(dispatch);
         Video.Tick += () => dispatch.TryEnqueue(UpdateVideoBarTime);
         Scrubbing.Attach(VideoScrubber, on => _videoScrubbing = on, Video.Seek, () => Video.HasVideo);
         App.Account.Changed += () => dispatch.TryEnqueue(UpdateVideoSidebar);
@@ -519,7 +520,7 @@ public sealed partial class MainWindow : Window
         nameof(AlbumPage) => "albums",
         nameof(PlaylistPage) => "playlists",
         nameof(ArtistPage) => "artists",
-        nameof(SettingsPage) => "settings",
+        nameof(SettingsPage) or nameof(CloudPage) => "settings",
         nameof(VideoExplorePage) => "video-explore",
         nameof(VideoListPage) => (parameter as VideoListRequest)?.Kind switch
         {
@@ -1332,7 +1333,10 @@ public sealed partial class MainWindow : Window
         var onWatch = ContentFrame.Content is VideoWatchPage;
         var onNowPlaying = ContentFrame.Content is NowPlayingPage;
         var videoOn = Video.HasVideo && !onWatch;
-        PlayerBar.Visibility = !onWatch && !onNowPlaying && !videoOn ? Visibility.Visible : Visibility.Collapsed;
+        var barOn = !onWatch && !onNowPlaying && !videoOn;
+        var remote = barOn ? ShownRemote() : null;
+        PlayerBar.Visibility = barOn && remote is null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateRemoteBar(remote);
         VideoBar.Visibility = videoOn && !onNowPlaying ? Visibility.Visible : Visibility.Collapsed;
         if (VideoBar.Visibility == Visibility.Visible)
         {

@@ -12,10 +12,23 @@ internal static partial class CloudHost
 {
     private static Session? _session;
     private static DispatcherQueueTimer? _timer;
+    private static DispatcherQueue? _queue;
     private static bool _switching;
+    /// <summary>Raised whenever anything below changes, from any thread: handlers hop to their own.</summary>
     internal static event Action? Changed;
     internal static string? LastStatus => _session?.Status;
+    /// <summary>Why the last automatic sync failed, until one succeeds.</summary>
+    internal static string? LastError => _session?.Error;
     internal static IReadOnlySet<string> Offline => _session?.Marks ?? new HashSet<string>();
+    internal static DateTimeOffset? LastSynced => _session?.Pace.LastSynced;
+    internal static bool IsSyncing => _session?.Syncing == true;
+    /// <summary>The server or another device took this PC off the account.</summary>
+    internal static bool IsRemoved => _session?.Removed == true;
+    internal static CloudPlan? Plan => _session?.Plan;
+    /// <summary>This profile is on an account and this PC still belongs to it.</summary>
+    internal static bool IsConnected => _session is { DeviceId: not null, Removed: false };
+    /// <summary>Every active device of the account, this PC included, as of the last sync.</summary>
+    internal static CloudDevice[] AccountDevices => _session?.AccountDevices ?? [];
 
     private sealed partial class Session(KodaProfile profile) : IAsyncDisposable
     {
@@ -28,8 +41,17 @@ internal static partial class CloudHost
         internal readonly Dictionary<string, (DateTimeOffset at, Song[] songs)> Resolved = new(StringComparer.Ordinal);
         internal IReadOnlySet<string> Marks = new HashSet<string>();
         internal string? Status;
-        internal string Marker => Path.Combine(Folder, "cloud-auto-sync");
-        internal bool Auto => File.Exists(Marker);
+        internal string? Error;
+        internal readonly CloudSyncPace Pace = new();
+        internal bool Syncing;
+        internal bool Removed;
+        internal CloudPlan? Plan;
+        internal DateTimeOffset PlanRead;
+        internal CloudDevice[] AccountDevices = [];
+        // Syncing and the live connection are on unless turned off, as on Android and iPhone,
+        // where another device's controls and Play Here work without a setting.
+        internal string OffMarker => Path.Combine(Folder, "cloud-auto-sync-off");
+        internal bool Auto => !File.Exists(OffMarker);
         public async ValueTask DisposeAsync()
         {
             await Lifetime.CancelAsync();
@@ -54,6 +76,7 @@ internal static partial class CloudHost
 
     internal static void Start(DispatcherQueue queue)
     {
+        _queue = queue;
         _timer ??= queue.CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(25);
         _timer.Tick += async (_, _) =>
@@ -64,6 +87,7 @@ internal static partial class CloudHost
         Koda.Playback.PlaybackService.Instance.TrackChanged += PresencesChanged;
         Koda.Playback.PlaybackService.Instance.PlayStateChanged += PresencesChanged;
         Koda.Playback.PlaybackService.Instance.QueueChanged += PresencesChanged;
+        App.Library.Changed += () => queue.TryEnqueue(LibraryChanged);
         _timer.Start();
         _ = BackgroundTick();
     }
@@ -73,14 +97,30 @@ internal static partial class CloudHost
         Session session;
         try { session = Current(); }
         catch (InvalidOperationException) { return; }
-        if (!session.Auto || session.Lifetime.IsCancellationRequested) return;
+        if (!session.Auto || session.Removed || session.Lifetime.IsCancellationRequested
+            || !session.Pace.Due(DateTimeOffset.UtcNow)) return;
         try { await Sync(session, false, session.Lifetime.Token); }
         catch (Exception e)
         {
             if (session.Lifetime.IsCancellationRequested) return;
-            session.Status = Error(e);
+            session.Status = session.Error = Error(e);
             Changed?.Invoke();
         }
+    }
+
+    /// <summary>A like, a save or a play here: it goes up half a minute later, with whatever else
+    /// changed meanwhile. What a sync itself brings down isn't a change to send back.</summary>
+    private static void LibraryChanged()
+    {
+        if (_session is not { } session || session.Syncing || !session.Auto) return;
+        session.Pace.Changed(DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>The server says another device wrote something: sync now rather than at the next turn.</summary>
+    private static void Hinted(Session session)
+    {
+        session.Pace.Hinted(DateTimeOffset.UtcNow);
+        _ = BackgroundTick();
     }
 
     internal static async Task SwitchAwayAsync()
@@ -101,23 +141,72 @@ internal static partial class CloudHost
         var session = Current();
         if (enabled)
         {
-            Directory.CreateDirectory(session.Folder);
-            File.WriteAllText(session.Marker, "");
+            File.Delete(session.OffMarker);
             await Sync(session, true, ct);
         }
         else
         {
-            File.Delete(session.Marker);
+            Directory.CreateDirectory(session.Folder);
+            File.WriteAllText(session.OffMarker, "");
             await StopLive(session);
         }
         Changed?.Invoke();
     }
 
+    /// <summary>Stops the live connection once this PC has left the account. The setting stays
+    /// as it was, so joining again picks up where it left off.</summary>
     internal static async Task StopBackgroundAsync()
     {
         var session = Current();
-        File.Delete(session.Marker);
         await StopLive(session);
+        session.Removed = false;
+        session.Plan = null;
+        session.AccountDevices = [];
+        session.Marks = new HashSet<string>();
+        session.Status = session.Error = null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Forgets this PC's Cloud keys and state: Leave on this PC, after being removed, or
+    /// when the saved state can't be opened. The library here stays.</summary>
+    internal static async Task LeaveAsync(CancellationToken ct = default)
+    {
+        var session = Current();
+        await StopBackgroundAsync();
+        await session.Account.DisconnectAsync(ct);
+        Changed?.Invoke();
+    }
+
+    /// <summary>The plan and the account's devices, read again for the settings page.</summary>
+    internal static async Task RefreshAccountAsync(CancellationToken ct = default)
+    {
+        var session = Current();
+        try
+        {
+            await session.Account.ReadAccountAsync(ct);
+            await ReadDevices(session, ct);
+            await ReadPlan(session, force: true, ct);
+        }
+        catch (CloudException e) when (e.Code == "device_removed") { MarkRemoved(session); }
+        finally { Changed?.Invoke(); }
+    }
+
+    private static async Task ReadPlan(Session session, bool force, CancellationToken ct)
+    {
+        if (!force && session.Plan is not null && DateTimeOffset.UtcNow - session.PlanRead < TimeSpan.FromMinutes(30)) return;
+        try
+        {
+            session.Plan = CloudPlan.Read(await session.Account.ReadUsageAsync(ct));
+            session.PlanRead = DateTimeOffset.UtcNow;
+        }
+        catch (Exception e) when (e is HttpRequestException || e is CloudException { Code: not "device_removed" }) { }
+    }
+
+    private static void MarkRemoved(Session session)
+    {
+        session.Removed = true;
+        session.Status = "This PC was removed from your Koda Cloud account.";
+        _ = StopLive(session);
     }
 
     internal static Task SyncNowAsync(CancellationToken ct = default) => Sync(Current(), true, ct);
@@ -128,11 +217,15 @@ internal static partial class CloudHost
         var token = cancellable.Token;
         if (wait) await session.SyncGate.WaitAsync(token);
         else if (!await session.SyncGate.WaitAsync(0, token)) return;
+        var started = DateTimeOffset.UtcNow;
+        session.Syncing = true;
+        _queue?.TryEnqueue(() => Changed?.Invoke());
         try
         {
             if (await session.Account.OpenAsync(token) is null) return;
             await ReadDevices(session, token);
             if (session.Auto) StartLive(session);
+            await ReadPlan(session, force: false, token);
             await session.Account.SyncProfilePreviewAsync(App.Library,
                 () => Profiles.Roster.ActiveId == session.Id ? Profiles.Roster.Active.DisplayName : "",
                 (expected, remote) =>
@@ -148,24 +241,39 @@ internal static partial class CloudHost
             foreach (var delivery in await session.Account.TakeInboxAsync(token))
                 await ReceiveItem(delivery.Action, delivery.Item, token);
             await ApplyOffline(session, token);
+            session.Removed = false;
+            session.Error = null;
+            session.Pace.Synced(DateTimeOffset.UtcNow, started);
         }
-        finally { session.SyncGate.Release(); Changed?.Invoke(); }
+        catch (CloudException e) when (e.Code == "device_removed")
+        {
+            MarkRemoved(session);
+            throw;
+        }
+        finally { session.Syncing = false; session.SyncGate.Release(); Changed?.Invoke(); }
     }
 
-    internal static async Task ToggleOfflineAsync(string key, Action ensureSaved, CancellationToken ct = default)
+    private static string OfflineKey(string key) =>
+        key.StartsWith("playlist:VL", StringComparison.Ordinal) ? "playlist:" + key[11..] : key;
+
+    /// <summary>Whether an album or playlist is kept offline across the account's devices.</summary>
+    internal static bool IsKeptOffline(string key) => Offline.Contains(OfflineKey(key));
+
+    /// <summary>Keeps an album or playlist offline on every device, or stops. <paramref name="ensureSaved"/>
+    /// saves it to the library if it isn't, and says whether it had to.</summary>
+    internal static async Task ToggleOfflineAsync(string key, Func<bool> ensureSaved, CancellationToken ct = default)
     {
         var session = Current();
-        if (key.StartsWith("playlist:VL", StringComparison.Ordinal)) key = "playlist:" + key[11..];
+        key = OfflineKey(key);
         if (await session.Account.OpenAsync(ct) is null)
             throw new CloudException("no_account", "Connect this profile in Settings → Koda Cloud first.");
-        // Read recent remote marks before deciding whether to mark or unmark.
-        await Sync(session, true, ct);
-        var keep = !session.Marks.Contains(key);
-        if (keep)
-        {
-            ensureSaved();
+        // Decide from the marks the last sync read, unless that was a while ago and another
+        // device may have changed them since.
+        if (session.Pace.LastSynced is not { } synced || DateTimeOffset.UtcNow - synced > TimeSpan.FromMinutes(1))
             await Sync(session, true, ct);
-        }
+        var keep = !session.Marks.Contains(key);
+        // Only a saved item can be kept offline; one saved just now goes up first.
+        if (keep && ensureSaved()) await Sync(session, true, ct);
         await session.Account.SetOfflineMarkAsync(key, keep, ct);
         await Sync(session, true, ct);
         App.Shell?.Note(keep ? "Keeping this offline across devices." : "No longer kept offline across devices.");
@@ -218,5 +326,15 @@ internal static partial class CloudHost
         }
     }
 
-    internal static string Error(Exception e) => e is CloudException ? e.Message : "Koda Cloud couldn't connect. Try again.";
+    internal static string Error(Exception e) => e switch
+    {
+        CloudException { Code: "device_removed" } => "This PC was removed from your Koda Cloud account.",
+        CloudException { Code: "limit_reached" } => "This PC only receives changes until a device is removed from the account.",
+        CloudException => e.Message,
+        _ => "Koda Cloud couldn't connect. Try again.",
+    };
+
+    /// <summary>Whether the account's state on this PC is there to open: false after it's lost, when
+    /// the only way on is to leave and set up again.</summary>
+    internal static bool IsBroken(Exception e) => e is CloudException { Code: "local_state" };
 }

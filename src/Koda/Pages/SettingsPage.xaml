@@ -642,8 +642,15 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="Cloud account and devices (preview)" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    <Button Grid.Column="1" Content="Manage" Click="OnCloudClick" />
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="Koda Cloud" TextWrapping="Wrap" />
+                        <TextBlock
+                            Text="Your likes, playlists and history on every device, end-to-end encrypted"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="Open" Click="OnCloudClick" AutomationProperties.Name="Open Koda Cloud" />
                 </Grid>
             </Border>
 

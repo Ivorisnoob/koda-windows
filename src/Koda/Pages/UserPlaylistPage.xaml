@@ -54,7 +54,7 @@
                                     </StackPanel>
                                 </Button>
                                 <controls:DownloadButton x:Name="DownloadButton" />
-                                <Button Click="OnCloudOfflineClick" Padding="10,7"
+                                <Button x:Name="CloudOfflineButton" Click="OnCloudOfflineClick" Padding="10,7" Visibility="Collapsed"
                                         AutomationProperties.Name="Keep Offline Everywhere"
                                         ToolTipService.ToolTip="Keep Offline Everywhere">
                                     <FontIcon Glyph="&#xE896;" FontSize="14" />

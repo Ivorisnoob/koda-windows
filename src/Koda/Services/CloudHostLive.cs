@@ -28,6 +28,21 @@ internal static partial class CloudHost
             session.Live?.IsConnected == true && session.Online.Contains(x.Key), PlayingTitle(session, x.Key))).ToArray()
         : [];
 
+    internal sealed record Remote(string Id, string Name, CloudItem Item, bool Playing, long PositionMs, long? Volume);
+
+    // What the other devices that are on now are playing, freshest first, read from their presence.
+    internal static Remote[] Playing => _session is { } session && session.DeviceId is not null && session.Live?.IsConnected == true
+        ? session.Peers.Where(x => x.Key != session.DeviceId && session.Online.Contains(x.Key)
+                && DateTimeOffset.UtcNow - x.Value.heard <= TimeSpan.FromSeconds(90))
+            .OrderByDescending(x => x.Value.heard)
+            .Select(x => CloudItem.Read(x.Value.packet["item"]) is { } item
+                ? new Remote(x.Key, session.Devices.GetValueOrDefault(x.Key, "Another device"), item,
+                    x.Value.packet["playing"]?.GetValue<bool>() == true,
+                    CloudInbox.Number(x.Value.packet, "position_ms") ?? 0, CloudInbox.Number(x.Value.packet, "volume_percent"))
+                : null)
+            .OfType<Remote>().ToArray()
+        : [];
+
     private static string? PlayingTitle(Session session, string id)
     {
         if (session.Live?.IsConnected != true || !session.Online.Contains(id) || !session.Peers.TryGetValue(id, out var state)
@@ -40,12 +55,9 @@ internal static partial class CloudHost
         var info = await session.Account.OpenAsync(ct);
         if (info is null) return;
         session.DeviceId = CloudInbox.Text(info, "device_id");
+        session.AccountDevices = CloudDevice.Read(info);
         session.Devices.Clear();
-        foreach (var row in (info["devices"]?.AsArray() ?? new JsonArray()).OfType<JsonObject>())
-        {
-            if (CloudInbox.Text(row, "device_id") is { } id && row["active"]?.GetValue<bool>() == true)
-                session.Devices[id] = CloudInbox.Text(row, "name") ?? "Unnamed device";
-        }
+        foreach (var device in session.AccountDevices) session.Devices[device.Id] = device.Label;
     }
 
     private static void StartLive(Session session)
@@ -54,7 +66,18 @@ internal static partial class CloudHost
         session.LiveCancel = CancellationTokenSource.CreateLinkedTokenSource(session.Lifetime.Token);
         var live = new CloudLive(session.Account, (frame, ct) => LiveFrame(session, frame, ct));
         session.Live = live;
-        session.LiveTask = live.RunAsync(session.LiveCancel.Token);
+        session.LiveTask = Watch(live.RunAsync(session.LiveCancel.Token));
+
+        async Task Watch(Task running)
+        {
+            try { await running; }
+            finally
+            {
+                // The server ends the connection for good when this PC is taken off the account.
+                if (live.StoppedBy == "device_removed" && _session == session)
+                    _queue?.TryEnqueue(() => { session.Removed = true; session.Status = "This PC was removed from your Koda Cloud account."; Changed?.Invoke(); });
+            }
+        }
     }
 
     private static async Task StopLive(Session session)
@@ -127,10 +150,10 @@ internal static partial class CloudHost
             if (type == "welcome")
             {
                 await PublishPresence(session, immediate: true);
-                _ = BackgroundTick();
+                Hinted(session); // Anything missed while the connection was down.
             }
         }
-        else if (type is "sync_hint" or "chain_hint") _ = BackgroundTick();
+        else if (type is "sync_hint" or "chain_hint") Hinted(session);
         else if (type == "self" && frame["message"] is JsonObject packet && CloudInbox.Text(frame, "from") is { } from)
         {
             var kind = CloudInbox.Text(packet, "kind");
@@ -210,10 +233,12 @@ internal static partial class CloudHost
         return Devices;
     }
 
-    internal static async Task<string> ControlDeviceAsync(string id, string action, long amount = 0)
+    /// <summary>Sends a command to a device that's on now. Null once the device shows it did it,
+    /// else what went wrong, in words.</summary>
+    internal static async Task<string?> ControlDeviceAsync(string id, string action, long amount = 0)
     {
         var session = Current();
-        if (session.Live is not { } live) return "Turn on background sync to control another device.";
+        if (session.Live is not { } live) return "Turn on Sync Automatically in Koda Cloud to control another device.";
         var name = session.Devices.GetValueOrDefault(id, "the device");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(session.Lifetime.Token);
         budget.CancelAfter(TimeSpan.FromSeconds(10));
@@ -240,7 +265,7 @@ internal static partial class CloudHost
                         "next" or "previous" => !JsonNode.DeepEquals(packet["item"], before.packet?["item"]),
                         _ => true,
                     };
-                    if (correct) return $"{name} responded.";
+                    if (correct) return null;
                 }
                 await Task.Delay(125, ct);
             }

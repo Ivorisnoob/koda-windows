@@ -134,16 +134,23 @@ in `account.json` and `account-mirror.json` in the data folder.
 ## Koda Cloud (work in progress)
 
 This branch starts the Windows port of Koda Cloud. It uses the same pinned Rust protocol client as
-Android and iKoda. Settings → Koda Cloud lets a Windows profile create an account, pair with
-another device using a code or pasted link, recover it, and manage its device list and recovery
-words. Keys are kept separately for each Windows profile in Credential Manager.
+Android and iKoda. Settings → Koda Cloud opens its own page, laid out as Koda for Android's: before
+an account, what it is and the three ways in (create, join with a code or QR scan, recover with the
+24 words, each word checked against the word list as it's typed); with one, the devices on now, the
+plan and its storage, the account's devices (rename, remove, last seen, and a prompt for devices
+unseen for 90 days), and the account itself. New recovery words stay covered until Show the words.
+A PC removed from the account says so and offers to leave; state that can't be opened offers to set
+up again. Keys are kept separately for each Windows profile in Credential Manager.
 
-This is not Cloud parity yet. You can manually sync likes, saved albums and playlists, followed
-artists, your own playlists, profile name, and (if enabled in Settings) play history. Background
-sync is opt-in in the Cloud dialog. Keep Offline Everywhere marks your playlists, saved albums and
-saved playlists and fetches tracks locally on an unmetered network. With background sync on,
-connected devices can exchange playback controls and use Play Here. Send to Device uses the live
-connection or the encrypted inbox for an offline device. Pair by code, pasted link or QR scan.
+This is not Cloud parity yet. It syncs likes, saved albums and playlists, followed artists, your
+own playlists, profile name, and (if enabled in Settings) play history. Sync Automatically is on by
+default, as on Android: every five minutes, half a minute after a change here, and at once when
+another device writes. It also keeps the live connection, so the player bar's Devices button can
+take what another device plays (Play here) or control it, and the bar becomes that device's remote
+while nothing is loaded on this PC. Keep Offline Everywhere marks your playlists, saved albums and
+saved playlists and fetches tracks locally on an unmetered network; the button shows when an item is
+kept. Send to Device plays by default (Open There is the other choice) and uses the live connection
+or the encrypted inbox for an offline device.
 Hardware camera, Windows playback and Windows-to-phone device testing are still outstanding. Do not use
 this preview as the only device on an account or as the only copy of any Cloud data.
 

@@ -479,6 +479,20 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="4">
+                        <!-- Koda Cloud: the other devices that are on now, to play here or control.
+                             Shown only once this PC is in a Koda Cloud account. -->
+                        <Button
+                            x:Name="CloudDevicesButton"
+                            Width="36"
+                            Height="36"
+                            Padding="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Visibility="Collapsed"
+                            ToolTipService.ToolTip="Devices"
+                            AutomationProperties.Name="Devices">
+                            <FontIcon Glyph="&#xE772;" FontSize="16" />
+                        </Button>
                         <Button
                             x:Name="MiniButton"
                             Width="36"

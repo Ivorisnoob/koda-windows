@@ -206,6 +206,10 @@ public sealed partial class CloudAccount : IAsyncDisposable
         return Info();
     }, ct);
 
+    /// <summary>The words recovery words are taken from, so each typed word can be checked as it's typed.</summary>
+    public string[] RecoveryWordList() =>
+        [.. (Call("recovery.word_list")["words"] as JsonArray ?? []).Select(w => w?.GetValue<string>() ?? "").Where(w => w.Length > 0)];
+
     public Task<JsonObject> ReadUsageAsync(CancellationToken ct = default) => Serial(async () =>
         Call("usage.read", new() { ["body"] = B64(await Send(HttpMethod.Get, "/v1/account", ct, token: await Session(ct))) }), ct);
 
