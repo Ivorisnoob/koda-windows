@@ -114,13 +114,13 @@ jobs:
       - name: Upload MSI
         uses: actions/upload-artifact@v4
         with:
-          name: Koda-msi-${{ github.ref_name }}-${{ github.sha }}
+          name: Koda-msi-${{ github.event_name == 'pull_request' && format('pr{0}', github.event.number) || github.ref_name }}-${{ github.sha }}
           path: artifacts/release/msi/*.msi
           if-no-files-found: error
 
       - name: Upload portable zip
         uses: actions/upload-artifact@v4
         with:
-          name: Koda-portable-${{ github.ref_name }}-${{ github.sha }}
+          name: Koda-portable-${{ github.event_name == 'pull_request' && format('pr{0}', github.event.number) || github.ref_name }}-${{ github.sha }}
           path: artifacts/release/*.zip
           if-no-files-found: error
