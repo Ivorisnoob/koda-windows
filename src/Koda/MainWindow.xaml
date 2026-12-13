@@ -50,6 +50,18 @@
                         AutomationProperties.Name="Back">
                         <FontIcon Glyph="&#xE72B;" FontSize="14" />
                     </Button>
+                    <Button
+                        x:Name="SidebarButton"
+                        Width="32"
+                        Height="32"
+                        Padding="0"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="OnSidebarClick"
+                        ToolTipService.ToolTip="Hide sidebar (Ctrl+B)"
+                        AutomationProperties.Name="Hide sidebar">
+                        <FontIcon x:Name="SidebarIcon" Glyph="&#xE89F;" FontSize="14" />
+                    </Button>
                     <Image Source="ms-appx:///Assets/icon.png" Width="18" Height="18" Margin="4,0,0,0" VerticalAlignment="Center" />
                     <TextBlock
                         x:Name="AppTitle"
@@ -314,7 +326,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Border Width="56" Height="56" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Tapped="OnNowPlayingTapped" ToolTipService.ToolTip="Now Playing">
+                        <Border Width="56" Height="56" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondaryBrush}" Tapped="OnNowPlayingTapped" helpers:PointerCursors.IsClickable="True" ToolTipService.ToolTip="Now Playing">
                             <Grid>
                                 <FontIcon x:Name="CoverGlyph" Glyph="&#xE8D6;" FontSize="18" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                 <Image x:Name="CoverImage" helpers:Art.Pixels="56" Stretch="UniformToFill" />
@@ -571,13 +583,13 @@
                     </Grid.ColumnDefinitions>
                     <Border Grid.ColumnSpan="3" Height="1" Margin="-12,0" VerticalAlignment="Top" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
 
-                    <Grid ColumnSpacing="12" VerticalAlignment="Center" Background="Transparent" Tapped="OnVideoBarTapped" ToolTipService.ToolTip="Back to the video">
+                    <Grid ColumnSpacing="12" VerticalAlignment="Center" Background="Transparent" Tapped="OnVideoBarTapped" helpers:PointerCursors.IsClickable="True" ToolTipService.ToolTip="Back to the video">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="100" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Border Width="100" Height="56" CornerRadius="6" Background="Black">
-                            <MediaPlayerElement x:Name="VideoBarPicture" AreTransportControlsEnabled="False" Stretch="UniformToFill" IsHitTestVisible="False" />
+                            <controls:VideoSurface x:Name="VideoBarPicture" AreTransportControlsEnabled="False" Stretch="UniformToFill" IsHitTestVisible="False" />
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                             <TextBlock x:Name="VideoBarTitle" Style="{ThemeResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
@@ -630,6 +642,14 @@
                 <TextBlock x:Name="ZoomBadgeText" Style="{ThemeResource BodyStrongTextBlockStyle}" />
             </Border>
         </Grid>
+
+        <!-- Full screen: the video player is lifted here, over the whole window, while the
+             window takes the full-screen presenter. The shell under it is left as it was. -->
+        <Grid
+            x:Name="FullWindowLayer"
+            Grid.RowSpan="2"
+            Background="Black"
+            Visibility="Collapsed" />
 
     </Grid>
 </Window>

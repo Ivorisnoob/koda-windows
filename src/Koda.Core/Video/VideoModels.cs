@@ -65,6 +65,26 @@ public sealed record ChannelRef(string? Id, string Name, Artwork? Avatar = null)
     }
 }
 
+/// <summary>A channel followed on this PC, with no YouTube account involved: its feed is built
+/// from the channel's public uploads. <paramref name="ChannelId"/> is always the UC... id.</summary>
+public sealed record LocalSubscription(
+    string ChannelId,
+    string Name,
+    Artwork? Avatar = null,
+    string? Handle = null,
+    DateTimeOffset? Subscribed = null)
+{
+    [JsonIgnore]
+    public ChannelRef Ref => new(ChannelId, Name, Avatar);
+}
+
+/// <summary>A playlist of videos kept on this PC (made on the phone and imported, for now).</summary>
+public sealed record VideoPlaylist(Guid Id, string Name, Video[] Videos, DateTimeOffset Created)
+{
+    public static VideoPlaylist Create(string name, Video[] videos, DateTimeOffset created) =>
+        new(Guid.NewGuid(), name, videos, created);
+}
+
 /// <summary>A channel as search lists it.</summary>
 public sealed record ChannelSummary(
     string Id,
@@ -114,12 +134,21 @@ public sealed record WatchPage(
     string? CommentCount,
     string? CommentsToken,
     string? AutoplayId,
-    VideoPage Related)
+    VideoPage Related,
+    VideoChapter[]? Chapters = null)
 {
+    /// <summary>The chapter playing at <paramref name="seconds"/>; null for a video without them.</summary>
+    public VideoChapter? ChapterAt(double seconds) =>
+        Chapters is { Length: > 0 } chapters ? chapters.LastOrDefault(c => c.Start <= seconds) ?? chapters[0] : null;
+
     /// <summary>Up Next's first choice: YouTube's own autoplay pick when it's in the list, else its top.</summary>
     public Video? Next =>
         Related.Videos.FirstOrDefault(v => v.Id == AutoplayId) ?? Related.Videos.FirstOrDefault();
 }
+
+/// <summary>A titled stretch of a video, from its description's timestamps or YouTube's own.</summary>
+/// <param name="Start">Where it begins, in seconds.</param>
+public sealed record VideoChapter(string Title, double Start);
 
 /// <summary>One of a channel's tabs that Koda can show.</summary>
 public enum ChannelTabKind
