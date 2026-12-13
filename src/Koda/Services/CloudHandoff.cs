@@ -84,11 +84,13 @@ internal static partial class CloudHost
                     }).ToArray());
                     var unshuffled = new JsonArray(player.Queue.UnshuffledOrder.Where(included.Contains)
                         .Select(id => (JsonNode?)JsonValue.Create(id.ToString("N"))).ToArray());
+                    // The clock before the position, so a wait for it doesn't leave the position behind.
+                    var at = await session.Account.LiveServerTimeAsync(ct);
                     var state = new JsonObject
                     {
                         ["kind"] = "handoff_state", ["nonce"] = nonce, ["target_device_id"] = from, ["queue"] = encoded,
                         ["current_occurrence_id"] = current.Id.ToString("N"), ["current"] = ItemFor(current.Song).Write(),
-                        ["position_ms"] = Milliseconds(player.PositionSeconds), ["at_server_ms"] = await session.Account.LiveServerTimeAsync(ct),
+                        ["position_ms"] = Milliseconds(player.PositionSeconds), ["at_server_ms"] = at,
                         ["playing"] = player.IsPlaying, ["rate_permille"] = 1000, ["shuffle"] = player.Queue.IsShuffled,
                         ["unshuffled_order"] = unshuffled, ["repeat"] = player.Queue.Repeat.ToString().ToLowerInvariant(),
                         ["radio_seed"] = player.Autoplay ? current.Song.Id : "",
@@ -168,7 +170,8 @@ internal static partial class CloudHost
             }
             // The other device sends only ids: songs this PC hasn't seen are looked up, as Koda for
             // Android does, around the current one (30 back, 300 ahead) so the lookup stays quick.
-            // A lookup that fails or runs long leaves those songs out rather than showing bare ids.
+            // A lookup that fails or runs long leaves those songs out rather than showing bare ids;
+            // each 50 asked together, all at once, and what came back in time is kept.
             var at = Math.Max(0, rows.FindIndex(r => r.Occurrence == current));
             var missing = rows.Where((r, i) => i >= at - 30 && i <= at + 300 && r.Occurrence != current
                 && !byId.ContainsKey(r.Id)).Select(r => r.Id).Distinct().ToArray();
@@ -176,13 +179,13 @@ internal static partial class CloudHost
             {
                 using var lookup = CancellationTokenSource.CreateLinkedTokenSource(token);
                 lookup.CancelAfter(TimeSpan.FromSeconds(4));
-                try
-                {
-                    foreach (var song in await EngineHost.Music.SongsAsync(missing, lookup.Token))
-                        byId.TryAdd(song.Id, song);
-                }
+                var chunks = missing.Chunk(50).Select(ids => EngineHost.Music.SongsAsync(ids, lookup.Token)).ToArray();
+                try { await Task.WhenAll(chunks); }
                 catch (Exception e) when (e is MusicException or HttpRequestException
                     || e is OperationCanceledException && !token.IsCancellationRequested) { }
+                token.ThrowIfCancellationRequested();
+                foreach (var chunk in chunks.Where(c => c.IsCompletedSuccessfully))
+                    foreach (var song in chunk.Result) byId.TryAdd(song.Id, song);
             }
             var items = new List<QueueItem>();
             foreach (var (occurrence, id, handQueued) in rows)

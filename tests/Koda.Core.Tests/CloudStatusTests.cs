@@ -100,6 +100,28 @@ public class CloudStatusTests
     }
 
     [Fact]
+    public void A_failing_sync_waits_longer_each_time()
+    {
+        var pace = new CloudSyncPace();
+        Assert.True(pace.Due(Now)); // Never synced.
+        pace.Failed(Now);
+        Assert.False(pace.Due(Now.AddSeconds(25)));
+        Assert.True(pace.Due(Now.AddSeconds(30)));
+        pace.Failed(Now.AddSeconds(30));
+        Assert.False(pace.Due(Now.AddSeconds(89)));
+        Assert.True(pace.Due(Now.AddSeconds(90)));
+        for (var i = 0; i < 10; i++) pace.Failed(Now);
+        Assert.False(pace.Due(Now.AddMinutes(4)));
+        Assert.True(pace.Due(Now.AddMinutes(5))); // Never longer than the usual turn.
+
+        pace.Hinted(Now.AddMinutes(1)); // A hint doesn't cut the wait short.
+        Assert.False(pace.Due(Now.AddMinutes(2)));
+        pace.Synced(Now.AddMinutes(5), Now.AddMinutes(5));
+        pace.Changed(Now.AddMinutes(6));
+        Assert.True(pace.Due(Now.AddMinutes(6).AddSeconds(30))); // Back to the usual pace.
+    }
+
+    [Fact]
     public void Words_match_whole_or_by_their_start()
     {
         var list = new CloudWordList(["abandon", "ability", "able", "about", "absent", "absorb", "zoo"]);

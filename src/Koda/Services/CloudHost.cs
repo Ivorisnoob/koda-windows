@@ -89,7 +89,22 @@ internal static partial class CloudHost
         Koda.Playback.PlaybackService.Instance.QueueChanged += PresencesChanged;
         App.Library.Changed += () => queue.TryEnqueue(LibraryChanged);
         _timer.Start();
+        _ = ReadLocalDevice();
         _ = BackgroundTick();
+    }
+
+    /// <summary>Whether this profile is on an account, and its devices, from what's saved here
+    /// (no network): Send to Device and Keep Offline show from launch, Sync Automatically or not.</summary>
+    private static async Task ReadLocalDevice()
+    {
+        Session session;
+        try { session = Current(); }
+        catch (InvalidOperationException) { return; }
+        if (session.DeviceId is not null) return;
+        // A state that won't open is for the Koda Cloud page to explain, not for launch.
+        try { await ReadDevices(session, session.Lifetime.Token); }
+        catch (Exception) { return; }
+        Changed?.Invoke();
     }
 
     private static async Task BackgroundTick()
@@ -109,10 +124,11 @@ internal static partial class CloudHost
     }
 
     /// <summary>A like, a save or a play here: it goes up half a minute later, with whatever else
-    /// changed meanwhile. What a sync itself brings down isn't a change to send back.</summary>
+    /// changed meanwhile. A change made while a sync runs isn't in what that sync sends, so it
+    /// counts too (one the sync itself brought down only costs a quick sync with nothing to send).</summary>
     private static void LibraryChanged()
     {
-        if (_session is not { } session || session.Syncing || !session.Auto) return;
+        if (_session is not { } session || !session.Auto) return;
         session.Pace.Changed(DateTimeOffset.UtcNow);
     }
 
@@ -134,7 +150,12 @@ internal static partial class CloudHost
         Changed?.Invoke();
     }
 
-    internal static void ProfileSwitched() { _switching = false; _ = BackgroundTick(); }
+    internal static void ProfileSwitched()
+    {
+        _switching = false;
+        _ = ReadLocalDevice();
+        _ = BackgroundTick();
+    }
 
     internal static async Task ToggleBackgroundAsync(bool enabled, CancellationToken ct = default)
     {
@@ -160,7 +181,11 @@ internal static partial class CloudHost
         var session = Current();
         await StopLive(session);
         session.Removed = false;
+        session.LiveElsewhere = false;
         session.Plan = null;
+        // Not on an account any more: Devices, Send to Device and Keep Offline go away.
+        session.DeviceId = null;
+        session.Devices.Clear();
         session.AccountDevices = [];
         session.Marks = new HashSet<string>();
         session.Status = session.Error = null;
@@ -224,7 +249,8 @@ internal static partial class CloudHost
         {
             if (await session.Account.OpenAsync(token) is null) return;
             await ReadDevices(session, token);
-            if (session.Auto) StartLive(session);
+            // Asked for (Sync Now, a send): a connection another copy of Koda took is taken back.
+            if (session.Auto) StartLive(session, again: wait);
             await ReadPlan(session, force: false, token);
             await session.Account.SyncProfilePreviewAsync(App.Library,
                 () => Profiles.Roster.ActiveId == session.Id ? Profiles.Roster.Active.DisplayName : "",
@@ -236,8 +262,10 @@ internal static partial class CloudHost
                 }, token);
             token.ThrowIfCancellationRequested();
             if (Profiles.Roster.ActiveId != session.Id) return;
+            // Again, from the chain this sync just read: a device added or renamed shows now.
+            await ReadDevices(session, token);
             session.Marks = await session.Account.ReadOfflineMarksAsync(token);
-            session.Status = "Cloud is up to date.";
+            session.Status = session.LiveElsewhere ? ElsewhereStatus : "Cloud is up to date.";
             foreach (var delivery in await session.Account.TakeInboxAsync(token))
                 await ReceiveItem(delivery.Action, delivery.Item, token);
             await ApplyOffline(session, token);
@@ -248,6 +276,11 @@ internal static partial class CloudHost
         catch (CloudException e) when (e.Code == "device_removed")
         {
             MarkRemoved(session);
+            throw;
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            session.Pace.Failed(DateTimeOffset.UtcNow);
             throw;
         }
         finally { session.Syncing = false; session.SyncGate.Release(); Changed?.Invoke(); }
@@ -267,13 +300,13 @@ internal static partial class CloudHost
         key = OfflineKey(key);
         if (await session.Account.OpenAsync(ct) is null)
             throw new CloudException("no_account", "Connect this profile in Settings → Koda Cloud first.");
-        // Decide from the marks the last sync read, unless that was a while ago and another
-        // device may have changed them since.
-        if (session.Pace.LastSynced is not { } synced || DateTimeOffset.UtcNow - synced > TimeSpan.FromMinutes(1))
-            await Sync(session, true, ct);
+        // What the button showed is what's asked for. Only a saved item can be kept offline, so
+        // one saved just now goes up first, in the same sync that brings the marks up to date
+        // when the last one was a while ago.
         var keep = !session.Marks.Contains(key);
-        // Only a saved item can be kept offline; one saved just now goes up first.
-        if (keep && ensureSaved()) await Sync(session, true, ct);
+        var saved = keep && ensureSaved();
+        if (saved || session.Pace.LastSynced is not { } synced || DateTimeOffset.UtcNow - synced > TimeSpan.FromMinutes(1))
+            await Sync(session, true, ct);
         await session.Account.SetOfflineMarkAsync(key, keep, ct);
         await Sync(session, true, ct);
         App.Shell?.Note(keep ? "Keeping this offline across devices." : "No longer kept offline across devices.");

@@ -109,15 +109,20 @@ public sealed record CloudPlan(string Name, long SyncBytes, long SyncLimit, int 
 
 /// <summary>When to sync, as Koda for Android paces it: every five minutes, half a minute after
 /// the library changes here (so a run of changes goes as one), and at once when the server says
-/// another device wrote something.</summary>
+/// another device wrote something. After a failure it waits, half a minute at first and twice as
+/// long each time up to the five minutes, so a PC that can't reach the server doesn't try on
+/// every turn.</summary>
 public sealed class CloudSyncPace
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan AfterChange = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(30);
 
     private DateTimeOffset? _synced;
     private DateTimeOffset? _changed;
     private DateTimeOffset? _hinted;
+    private DateTimeOffset? _retryAt;
+    private int _failures;
 
     public DateTimeOffset? LastSynced => _synced;
 
@@ -130,11 +135,22 @@ public sealed class CloudSyncPace
         // A change or a hint that came while the sync ran may have missed it, so it stands.
         if (_hinted is { } hinted && hinted <= started) _hinted = null;
         if (_changed is { } changed && changed <= started) _changed = null;
+        _failures = 0;
+        _retryAt = null;
+    }
+
+    /// <summary>A sync failed: what it was for still stands, and is tried again after the wait.</summary>
+    public void Failed(DateTimeOffset now)
+    {
+        _failures = Math.Min(_failures + 1, 8);
+        var wait = TimeSpan.FromTicks(Math.Min(FirstRetry.Ticks << (_failures - 1), Interval.Ticks));
+        _retryAt = now + wait;
     }
 
     public bool Due(DateTimeOffset now) =>
-        _hinted is not null || _synced is not { } synced || now - synced >= Interval
-        || _changed is { } changed && now - changed >= AfterChange;
+        (_retryAt is not { } retry || now >= retry)
+        && (_hinted is not null || _synced is not { } synced || now - synced >= Interval
+            || _changed is { } changed && now - changed >= AfterChange);
 }
 
 /// <summary>Checks recovery words against the list the shared client uses, as they're typed.</summary>

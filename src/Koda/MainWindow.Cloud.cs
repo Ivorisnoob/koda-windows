@@ -30,12 +30,12 @@ public sealed partial class MainWindow
     private Button? _remotePlay;
     private string? _remoteId;
     private string? _devicesDrawn;
-    private Flyout? _devicesFlyout;
+    // The Devices list that's open, from the player bar or the remote bar: the one to redraw and to close.
+    private Flyout? _openDevices;
 
     private void StartCloudBar(DispatcherQueue dispatch)
     {
-        _devicesFlyout = DevicesFlyout();
-        CloudDevicesButton.Flyout = _devicesFlyout;
+        CloudDevicesButton.Flyout = DevicesFlyout();
         CloudHost.Changed += () => dispatch.TryEnqueue(CloudBarChanged);
         Playback.TrackChanged += () => dispatch.TryEnqueue(UpdateVideoBar);
         CloudBarChanged();
@@ -44,7 +44,7 @@ public sealed partial class MainWindow
     private void CloudBarChanged()
     {
         CloudDevicesButton.Visibility = CloudHost.IsConnected ? Visibility.Visible : Visibility.Collapsed;
-        if (_devicesFlyout is { IsOpen: true } open && DevicesKey() != _devicesDrawn)
+        if (_openDevices is { IsOpen: true } open && DevicesKey() != _devicesDrawn)
         {
             open.Content = DevicesPanel();
         }
@@ -213,7 +213,18 @@ public sealed partial class MainWindow
     private Flyout DevicesFlyout()
     {
         var flyout = new Flyout { Placement = FlyoutPlacementMode.TopEdgeAlignedRight };
-        flyout.Opening += (_, _) => flyout.Content = DevicesPanel();
+        flyout.Opening += (_, _) =>
+        {
+            _openDevices = flyout;
+            flyout.Content = DevicesPanel();
+        };
+        flyout.Closed += (_, _) =>
+        {
+            if (_openDevices == flyout)
+            {
+                _openDevices = null;
+            }
+        };
         return flyout;
     }
 
@@ -253,7 +264,7 @@ public sealed partial class MainWindow
         var settings = new HyperlinkButton { Content = "Koda Cloud settings", Margin = new Thickness(-12, 8, 0, 0) };
         settings.Click += (_, _) =>
         {
-            _devicesFlyout?.Hide();
+            _openDevices?.Hide();
             NavigateTo(typeof(CloudPage), null);
         };
         panel.Children.Add(settings);
@@ -299,7 +310,7 @@ public sealed partial class MainWindow
                     }
                     else
                     {
-                        _devicesFlyout?.Hide();
+                        _openDevices?.Hide();
                     }
                 }
                 finally

@@ -19,7 +19,11 @@ internal static partial class CloudHost
         internal CancellationTokenSource? LiveCancel;
         internal CloudLive? Live;
         internal Task? LiveTask;
+        /// <summary>Another copy of Koda took this PC's live connection; it stays off until asked for.</summary>
+        internal bool LiveElsewhere;
         internal bool SendingPresence;
+        internal bool PresenceAgain;
+        internal bool PresenceScheduled;
         internal DateTimeOffset LastPresence;
     }
 
@@ -60,9 +64,16 @@ internal static partial class CloudHost
         foreach (var device in session.AccountDevices) session.Devices[device.Id] = device.Label;
     }
 
-    private static void StartLive(Session session)
+    private const string ElsewhereStatus = "Another copy of Koda took over this PC's live connection. Sync now to take it back.";
+
+    /// <param name="again">Asked for by the listener: take the connection back from another copy of Koda.</param>
+    private static void StartLive(Session session, bool again = false)
     {
-        if (session.LiveTask is not null) return; // A superseded connection never restarts itself.
+        if (session.LiveTask is { IsCompleted: false } || session.Removed || session.LiveElsewhere && !again) return;
+        // A connection that ended (taken elsewhere, or one that gave up) starts afresh at the next sync.
+        session.LiveCancel?.Dispose();
+        session.Online.Clear(); session.Peers.Clear();
+        session.LiveElsewhere = false;
         session.LiveCancel = CancellationTokenSource.CreateLinkedTokenSource(session.Lifetime.Token);
         var live = new CloudLive(session.Account, (frame, ct) => LiveFrame(session, frame, ct));
         session.Live = live;
@@ -73,9 +84,25 @@ internal static partial class CloudHost
             try { await running; }
             finally
             {
-                // The server ends the connection for good when this PC is taken off the account.
-                if (live.StoppedBy == "device_removed" && _session == session)
-                    _queue?.TryEnqueue(() => { session.Removed = true; session.Status = "This PC was removed from your Koda Cloud account."; Changed?.Invoke(); });
+                if (_session == session && !session.Lifetime.IsCancellationRequested)
+                    _queue?.TryEnqueue(() =>
+                    {
+                        if (session.Live != live) return;
+                        // The server ends the connection for good when this PC is taken off the account,
+                        // and when another copy of Koda with this PC's keys connects (as Android's Elsewhere).
+                        if (live.StoppedBy == "device_removed")
+                        {
+                            session.Removed = true;
+                            session.Status = "This PC was removed from your Koda Cloud account.";
+                        }
+                        else if (live.StoppedBy == "superseded")
+                        {
+                            session.LiveElsewhere = true;
+                            session.Status = ElsewhereStatus;
+                        }
+                        session.Online.Clear(); session.Peers.Clear();
+                        Changed?.Invoke();
+                    });
             }
         }
     }
@@ -111,28 +138,62 @@ internal static partial class CloudHost
             item.DurationMs is { } d ? d / 1000d : null, art, false, null);
     }
 
+    private static readonly TimeSpan PresenceGap = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>Sends what this PC plays. A burst of changes (a scrub, a run of skips) goes as at most
+    /// one every half second, and the last of them always goes, as on Android.</summary>
     private static async Task PublishPresence(Session session, bool immediate = false)
     {
-        if (session.SendingPresence || session.Live?.IsConnected != true || session.Lifetime.IsCancellationRequested) return;
-        var now = DateTimeOffset.UtcNow;
-        if (!immediate && now - session.LastPresence < TimeSpan.FromMilliseconds(500)) return;
-        session.LastPresence = now;
+        if (session.Live?.IsConnected != true || session.Lifetime.IsCancellationRequested) return;
+        if (session.SendingPresence) { session.PresenceAgain = true; return; }
+        var wait = session.LastPresence + PresenceGap - DateTimeOffset.UtcNow;
+        if (!immediate && wait > TimeSpan.Zero)
+        {
+            PublishPresenceLater(session, wait);
+            return;
+        }
+        session.LastPresence = DateTimeOffset.UtcNow;
         session.SendingPresence = true;
         try
         {
             var ct = session.Lifetime.Token;
+            // The server's clock first: the position is read after it, so it isn't stale by the wait.
+            var at = await session.Account.LiveServerTimeAsync(ct);
             var player = PlaybackService.Instance;
             var item = player.CurrentSong is { } song ? ItemFor(song).Write() : null;
             await session.Live.SendAsync(new JsonObject
             {
                 ["kind"] = "presence", ["mode"] = item is null ? "idle" : "music", ["item"] = item,
-                ["position_ms"] = Milliseconds(player.PositionSeconds), ["at_server_ms"] = await session.Account.LiveServerTimeAsync(ct),
+                ["position_ms"] = Milliseconds(player.PositionSeconds), ["at_server_ms"] = at,
                 ["playing"] = item is not null && player.IsPlaying, ["rate_permille"] = 1000,
                 ["queue_length"] = player.Queue.Items.Count, ["volume_percent"] = (int)Math.Clamp(App.Volume, 0, 100),
             }, null, false, ct);
         }
         catch (Exception e) when (e is CloudException or OperationCanceledException or HttpRequestException or ObjectDisposedException) { }
-        finally { session.SendingPresence = false; }
+        finally
+        {
+            session.SendingPresence = false;
+            if (session.PresenceAgain)
+            {
+                session.PresenceAgain = false;
+                PublishPresenceLater(session, PresenceGap);
+            }
+        }
+    }
+
+    private static void PublishPresenceLater(Session session, TimeSpan wait)
+    {
+        if (session.PresenceScheduled) return;
+        session.PresenceScheduled = true;
+        _ = Later();
+
+        async Task Later()
+        {
+            try { await Task.Delay(wait, session.Lifetime.Token); }
+            catch (OperationCanceledException) { return; }
+            finally { session.PresenceScheduled = false; }
+            await PublishPresence(session, immediate: true);
+        }
     }
 
     private static async Task LiveFrame(Session session, JsonObject frame, CancellationToken ct)
@@ -141,6 +202,7 @@ internal static partial class CloudHost
         var type = CloudInbox.Text(frame, "type");
         if (type is "peers" or "welcome")
         {
+            var before = session.Online.ToHashSet(StringComparer.Ordinal);
             session.Online.Clear();
             foreach (var item in frame["online"]?.AsArray() ?? new JsonArray())
                 if (item is not null) session.Online.Add(item.GetValue<string>());
@@ -152,8 +214,18 @@ internal static partial class CloudHost
                 await PublishPresence(session, immediate: true);
                 Hinted(session); // Anything missed while the connection was down.
             }
+            // A device that just came on hears what this one plays at once, not at the next change.
+            else if (session.Online.Any(id => id != session.DeviceId && !before.Contains(id)))
+                PublishPresenceLater(session, TimeSpan.FromMilliseconds(200));
         }
-        else if (type is "sync_hint" or "chain_hint") Hinted(session);
+        else if (type == "sync_hint") Hinted(session);
+        // A newer chain link is news only to a device that doesn't have it yet.
+        else if (type == "chain_hint" && frame["need_chain"]?.GetValue<bool>() == true) Hinted(session);
+        else if (type == "self" && frame["refused"] is not null)
+        {
+            // A message this PC couldn't read because its chain is behind: the sync catches it up.
+            if (frame["need_chain"]?.GetValue<bool>() == true) Hinted(session);
+        }
         else if (type == "self" && frame["message"] is JsonObject packet && CloudInbox.Text(frame, "from") is { } from)
         {
             var kind = CloudInbox.Text(packet, "kind");
@@ -318,12 +390,10 @@ internal static partial class CloudHost
                         App.Shell?.Note("A video was sent to this PC, but videos are turned off.");
                         break;
                     }
-                    if (play || await Dialogs.ConfirmAsync("Video sent to this PC", item.Title, "Play"))
-                    {
-                        var songData = ToSong(item);
-                        App.Shell?.OpenVideo(new Koda.Core.Video.Video(item.Id, songData.Title,
-                            new Koda.Core.Video.ChannelRef(null, item.Artist), songData.Artwork, songData.Duration));
-                    }
+                    // Asked on the side, as a song is: waiting here would hold up the live
+                    // connection, or the sync when it came through the inbox.
+                    if (play) OpenVideo(item);
+                    else _ = OfferVideo(item, Profiles.Roster.ActiveId, ct);
                     break;
             }
         }
@@ -331,6 +401,20 @@ internal static partial class CloudHost
         {
             App.Shell?.Note("The device’s item couldn’t be opened.");
         }
+    }
+
+    private static void OpenVideo(CloudItem item)
+    {
+        var song = ToSong(item);
+        App.Shell?.OpenVideo(new Koda.Core.Video.Video(item.Id, song.Title,
+            new Koda.Core.Video.ChannelRef(null, item.Artist), song.Artwork, song.Duration));
+    }
+
+    private static async Task OfferVideo(CloudItem item, Guid profile, CancellationToken ct)
+    {
+        if (await Dialogs.ConfirmAsync("Video sent to this PC", item.Title, "Play") &&
+            !ct.IsCancellationRequested && Profiles.Roster.ActiveId == profile)
+            OpenVideo(item);
     }
 
     private static async Task OfferToPlay(Song song, Guid profile, CancellationToken ct)

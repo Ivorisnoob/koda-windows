@@ -6,8 +6,10 @@ namespace Koda.Core.Cloud;
 
 public sealed partial class CloudAccount
 {
-    internal Task<(Uri uri, byte[] hello)> LiveHelloAsync(CancellationToken ct) => Serial(async () =>
+    /// <param name="fresh">Sign in again first: the server refused the session this device holds.</param>
+    internal Task<(Uri uri, byte[] hello)> LiveHelloAsync(bool fresh, CancellationToken ct) => Serial(async () =>
     {
+        if (fresh) _token = null;
         var origin = Server;
         var token = await Session(ct);
         var uri = new UriBuilder(origin) { Scheme = origin.Scheme == "https" ? "wss" : "ws", Path = "/v1/live" }.Uri;
@@ -104,6 +106,9 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
         try
         {
             var backoff = 1.0;
+            // The server can end a session before this device thinks it expires (a restart, a
+            // clock that's off): the next hello then signs in again rather than reusing the token.
+            var fresh = false;
             while (!ct.IsCancellationRequested)
             {
                 var since = DateTimeOffset.UtcNow;
@@ -113,7 +118,8 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
                 TimeSpan retry = TimeSpan.Zero;
                 try
                 {
-                    var (uri, hello) = await account.LiveHelloAsync(ct);
+                    var (uri, hello) = await account.LiveHelloAsync(fresh, ct);
+                    fresh = false;
                     using (var connect = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
                         connect.CancelAfter(TimeSpan.FromSeconds(12));
@@ -133,21 +139,26 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
                         if (frame["type"]?.GetValue<string>() != "welcome")
                         {
                             if (StopReason(frame)) return;
-                            DelayLimit(frame);
+                            // Anything but a pause for load is the session being refused.
+                            fresh = !DelayLimit(frame);
                             throw new WebSocketException("Cloud did not accept the live session.");
                         }
                         Volatile.Write(ref _connected, true);
                         heartbeat = Maintain(socket, frame, connection.Token);
-                        await receive(frame, connection.Token);
+                        await Deliver(frame, connection.Token);
                         while (!connection.IsCancellationRequested)
                         {
                             var body = await ReadFrame(socket, connection.Token);
                             if (body is null) break;
                             frame = await account.DecodeLiveAsync(body, connection.Token);
                             if (StopReason(frame)) return;
-                            if (frame["type"]?.GetValue<string>() == "bye") break;
+                            if (frame["type"]?.GetValue<string>() == "bye")
+                            {
+                                fresh = frame["reason"]?.GetValue<string>() == "session_expired";
+                                break;
+                            }
                             DelayLimit(frame);
-                            await receive(frame, connection.Token);
+                            await Deliver(frame, connection.Token);
                         }
                     }
                     finally
@@ -185,11 +196,24 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
         return true;
     }
 
-    private void DelayLimit(JsonObject frame)
+    /// <summary>Holds sends back for as long as an error frame asks; true when it asked for a wait.</summary>
+    private bool DelayLimit(JsonObject frame)
     {
-        if (frame["type"]?.GetValue<string>() != "error") return;
+        if (frame["type"]?.GetValue<string>() != "error") return false;
         var duration = Math.Clamp(frame["retry_after_ms"]?.GetValue<long>() ?? 0, 0, 3_600_000);
         Interlocked.Exchange(ref _blockedUntil, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + duration);
+        return duration > 0;
+    }
+
+    // One frame the app couldn't handle (a song that wouldn't play, a page that failed) must not
+    // end the connection, which never comes back by itself.
+    private async Task Deliver(JsonObject frame, CancellationToken ct)
+    {
+        try { await receive(frame, ct); }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"Koda Cloud: a live frame wasn't handled: {e}");
+        }
     }
 
     private async Task Maintain(ClientWebSocket socket, JsonObject welcome, CancellationToken ct)

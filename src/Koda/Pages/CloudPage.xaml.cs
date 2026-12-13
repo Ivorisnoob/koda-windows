@@ -735,7 +735,7 @@ public sealed partial class CloudPage : Page
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || input.Text.Trim() is not { Length: > 0 } name)
+        if (await ShowDialog(dialog) != ContentDialogResult.Primary || input.Text.Trim() is not { Length: > 0 } name)
         {
             return;
         }
@@ -1010,16 +1010,26 @@ public sealed partial class CloudPage : Page
 
         go.Click += (_, _) => _ = Run(async token =>
         {
-            var words = string.Join(" ", matched);
+            go.IsEnabled = false;
+            StatusText.Text = "Opening your account…";
+            try
+            {
+                await _cloud!.RecoverAsync(_server, string.Join(" ", matched), Environment.MachineName, token);
+            }
+            catch (Exception e) when (e is CloudException or HttpRequestException)
+            {
+                // The words stay in their boxes, so a slip (or the network) costs one fix, not 24 words.
+                go.IsEnabled = matched.All(m => m is not null);
+                ShowError(CloudHost.Error(e));
+                return;
+            }
+
             foreach (var box in boxes)
             {
                 box.Text = "";
             }
 
             Array.Clear(matched);
-            go.IsEnabled = false;
-            StatusText.Text = "Opening your account…";
-            await _cloud!.RecoverAsync(_server, words, Environment.MachineName, token);
             _recovered = true;
             await LoadAsync(token);
             _ = SyncAfterJoining();
@@ -1251,7 +1261,21 @@ public sealed partial class CloudPage : Page
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
         };
-        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        return await ShowDialog(dialog) == ContentDialogResult.Primary;
+    }
+
+    // Only one ContentDialog can be open: with another up (a song or video sent to this PC asking
+    // whether to play), this one steps aside instead of failing the action with a wrong message.
+    private static async Task<ContentDialogResult> ShowDialog(ContentDialog dialog)
+    {
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            return ContentDialogResult.None;
+        }
     }
 
     // Stale-device dismissals: "Not now" holds until the device is seen again.
