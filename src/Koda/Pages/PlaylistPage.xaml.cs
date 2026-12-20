@@ -34,6 +34,33 @@ public sealed partial class PlaylistPage : Page
         SongMenu.Attach(Tracks, () => _songs);
         App.Library.Changed += OnLibraryChanged;
         Unloaded += (_, _) => App.Library.Changed -= OnLibraryChanged;
+        _cloudButtons = CloudButtons.Attach(this, CloudSendButton, CloudOfflineButton,
+            () => _playlist?.Playlist is { } playlist ? "playlist:" + playlist.Id : null);
+    }
+
+    private readonly Action _cloudButtons;
+
+    private async void OnCloudSendClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlist?.Playlist is not { } item) return;
+        await CloudSendDialog.ShowAsync(new("playlist", item.Id, item.Title, item.Subtitle ?? "", item.Artwork?.Url.ToString(), null));
+    }
+
+    private async void OnCloudOfflineClick(object sender, RoutedEventArgs e)
+    {
+        if (_playlist?.Playlist is not { } item) return;
+        if (sender is Button button) button.IsEnabled = false;
+        try
+        {
+            await CloudHost.ToggleOfflineAsync("playlist:" + item.Id, () =>
+            {
+                if (App.Library.IsSavedPlaylist(item.Id)) return false;
+                App.Library.ToggleSave(item);
+                return true;
+            });
+        }
+        catch (Exception error) { App.Shell?.Note(CloudHost.Error(error)); }
+        finally { if (sender is Button buttonAgain) buttonAgain.IsEnabled = true; }
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs args)
@@ -85,6 +112,7 @@ public sealed partial class PlaylistPage : Page
         {
             var page = await FetchAsync();
             _playlist = page;
+            _cloudButtons();
             _rows.Clear();
             _songs.Clear();
             Append(page.Songs);

@@ -27,6 +27,13 @@ public sealed partial class ArtistPage : Page
         SongMenu.Attach(TopSongs, () => _top);
         App.Library.Changed += OnLibraryChanged;
         Unloaded += (_, _) => App.Library.Changed -= OnLibraryChanged;
+        CloudButtons.Attach(this, CloudSendButton, null, () => null);
+    }
+
+    private async void OnCloudSendClick(object sender, RoutedEventArgs e)
+    {
+        if (_artist?.Artist is not { } artist) return;
+        await CloudSendDialog.ShowAsync(new("artist", artist.Id, artist.Name, artist.Subtitle ?? "", artist.Artwork?.Url.ToString(), null));
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs args)

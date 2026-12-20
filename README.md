@@ -27,6 +27,31 @@ No official YouTube API key, no ads in the app, and signing in to YouTube Music 
 Questions, bug reports and ideas are welcome in the [Telegram community](https://t.me/ivorisnoob_chat),
 shared with Koda for Android and the rest of the family.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="Screenshots/home.png" width="420" alt="Home"><br><sub>Home</sub></td>
+    <td align="center"><img src="Screenshots/lyrics.png" width="420" alt="Lyrics, word by word"><br><sub>Lyrics, word by word</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="Screenshots/queue.png" width="420" alt="Now Playing and Up Next"><br><sub>Now Playing and Up Next</sub></td>
+    <td align="center"><img src="Screenshots/artist.png" width="420" alt="Artist"><br><sub>Artist</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="Screenshots/browse.png" width="420" alt="Moods and genres"><br><sub>Moods and genres</sub></td>
+    <td align="center"><img src="Screenshots/playlist.png" width="420" alt="Your playlist"><br><sub>Your playlist</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="Screenshots/stats.png" width="420" alt="Listening stats"><br><sub>Listening stats</sub></td>
+    <td align="center"><img src="Screenshots/artists.png" width="420" alt="Your artists"><br><sub>Your artists</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="Screenshots/home-compact.png" width="420" alt="The sidebar folded to a rail"><br><sub>The sidebar folded to a rail</sub></td>
+    <td align="center"><img src="Screenshots/settings.png" width="420" alt="Last.fm, Discord and downloads"><br><sub>Last.fm, Discord and downloads</sub></td>
+  </tr>
+</table>
+
 ## Download
 
 Get the latest release from the [releases page](https://github.com/Ivorisnoob/koda-windows/releases/latest).
@@ -105,6 +130,53 @@ $env:KODA_DATA = 'D:\KodaData'
 Last.fm and YouTube Music sign-ins are kept in the Windows Credential Manager on that PC, never in
 the data folder or a backup. The account's name and what the library last saw on YouTube Music live
 in `account.json` and `account-mirror.json` in the data folder.
+
+## Koda Cloud (work in progress)
+
+This branch starts the Windows port of Koda Cloud. It uses the same pinned Rust protocol client as
+Android and iKoda. Settings → Koda Cloud opens its own page, laid out as Koda for Android's: before
+an account, what it is and the three ways in (create, join with a code or QR scan, recover with the
+24 words, each word checked against the word list as it's typed); with one, the devices on now, the
+plan and its storage, the account's devices (rename, remove, last seen, and a prompt for devices
+unseen for 90 days), and the account itself. New recovery words stay covered until Show the words.
+A PC removed from the account says so and offers to leave; state that can't be opened offers to set
+up again. Keys are kept separately for each Windows profile in Credential Manager.
+
+This is not Cloud parity yet. It syncs likes, saved albums and playlists, followed artists, your
+own playlists, profile name, and (if enabled in Settings) play history. Sync Automatically is on by
+default, as on Android: every five minutes, half a minute after a change here, and at once when
+another device writes. It also keeps the live connection, so the player bar's Devices button can
+take what another device plays (Play here) or control it, and the bar becomes that device's remote
+while nothing is loaded on this PC. Keep Offline Everywhere marks your playlists, saved albums and
+saved playlists and fetches tracks locally on an unmetered network; the button shows when an item is
+kept. Send to Device plays by default (Open There is the other choice) and uses the live connection
+or the encrypted inbox for an offline device.
+Hardware camera, Windows playback and Windows-to-phone device testing are still outstanding. Do not use
+this preview as the only device on an account or as the only copy of any Cloud data.
+
+Build the native DLL from an up-to-date stable Rust toolchain and Visual Studio's MSVC workload,
+then pass it to the app build (CI and the release script do this automatically):
+
+```powershell
+.\scripts\build-cloud-client.ps1 -Destination "$PWD/artifacts/native/x64"
+dotnet build src\Koda\Koda.csproj -p:Platform=x64 "-p:KodaCloudClientPath=$PWD/artifacts/native/x64/koda_client.dll"
+```
+
+### Release checks for Koda Cloud
+
+Use the PR’s unsigned portable Windows x64 artifact, a current iKoda or Android beta, and a
+**disposable** Cloud account. The automated check starts a local server and uses the real Rust
+DLL; it does not drive the WinUI, audio devices, or a phone.
+
+| Candidate | Verify across devices |
+|---|---|
+| Pairing | Windows → phone by QR, then phone → Windows by camera and typed code. Verify six digits; decline mismatched digits and confirm no device was added. Restart Windows; its existing device should reopen. |
+| Library | Add/unlike a song, save/unsave an album or playlist, follow/unfollow an artist. Restart one device and check that neither deleted items nor another Windows profile’s changes reappear. |
+| History and playlists | Play a song, delete one play, then check both devices. Rename a playlist on one and reorder it offline on the other; reconnect and check both edits survive without duplicates. Check history disabled. |
+| Offline | Mark an own playlist, saved playlist and saved album from either side. Confirm Windows waits on a metered connection, downloads on unmetered, and retains manual and overlapping downloads when a mark is removed. |
+| Live and handoff | Test play/pause, seek, skip and volume in both directions, including a brief reconnect. Play Here must carry position, queue, repeat and shuffle; the source pauses only after acknowledgement, and history and Last.fm count one play. On a failed transfer the source should keep playing. |
+| Send to Device | Play and open a song and a collection with both devices online. Repeat offline; check once-only delivery, an old Play request opens instead, and valid late messages don’t start unexpectedly. |
+| Recovery and removal | On the disposable account only, recover with the 24 words, replace them, remove a device, confirm it can’t sign back in, and exercise restoring state onto a new device. |
 
 ## Building from source
 

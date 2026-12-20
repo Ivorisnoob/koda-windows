@@ -241,6 +241,20 @@ public sealed partial class YouTubeMusic : IDisposable
         return Pages.Queue(await _api.MusicAsync("next", payload, cancellation)).Songs;
     }
 
+    /// <summary>Songs by their video ids, as Koda for Android looks up a queue another device sent:
+    /// <c>music/get_queue</c> answers fifty at a time with the same rows as a radio.</summary>
+    public async Task<Song[]> SongsAsync(IReadOnlyList<string> videoIds, CancellationToken cancellation = default)
+    {
+        var songs = new List<Song>();
+        foreach (var chunk in videoIds.Distinct(StringComparer.Ordinal).Chunk(50))
+        {
+            var root = await _api.MusicAsync("music/get_queue",
+                new JsonObject { ["videoIds"] = new JsonArray([.. chunk.Select(id => (JsonNode?)id)]) }, cancellation);
+            songs.AddRange(Pages.QueueSongs(root, chunk));
+        }
+        return [.. songs];
+    }
+
     // MARK: Streams
 
     public Task<ResolvedStream> StreamAsync(string videoId, CancellationToken cancellation = default) =>
