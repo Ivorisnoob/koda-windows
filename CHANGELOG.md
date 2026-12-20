@@ -2,8 +2,36 @@
 
 What changed in each release of Koda for Windows, newest first.
 
-## Unreleased
+## 0.5.0 - 2026-12-20
 
+Koda Cloud on Windows, a whole video side with 4K and picture in picture, and profiles.
+
+### New
+
+- **Koda Cloud.** Your likes, saved albums, playlists, listening history and profile name stay
+  the same on your PC, phone, iPhone and Mac, end-to-end encrypted. Settings → Koda Cloud is a
+  page of its own: create an account or join one with a QR code or a typed code, keep 24
+  recovery words (checked as they're typed, and a paste fills them all), and see your plan and
+  its storage, your devices with when each was last seen, and an offer to remove one not seen
+  for 90 days. New accounts use koda-cloud.onrender.com; Sync Automatically is on by default.
+- **Play across devices.** The player bar's Devices button lists the devices on now. While
+  another device plays and nothing is loaded here, the bar becomes its remote ("Playing on …").
+  Play Here brings what it plays to this PC, and Send to Device plays a song, video, album or
+  playlist on another device, at once or the next time Koda opens there.
+- **Keep Offline Everywhere.** Albums and playlists kept offline stay downloaded on every device,
+  songs added later included, and the button shows whether an item is kept.
+- **Video mode.** Off until turned on in Settings: Home, Subscriptions, Explore, Channels, search,
+  channel pages and a watch page with theater mode, full screen, quality, speed, captions and a
+  video bar. Lists scroll without end, signed out too.
+- **Video up to 4K.** Fixed qualities play YouTube's VP9 (1080p60, 1440p, 2160p) where this PC
+  decodes it, and fall back to H.264 at the same height if it fails; Auto stays adaptive.
+- **On the watch page.** Like, dislike and subscribe; chapters on the scrubber and beside the time,
+  with a list to jump to; SponsorBlock skipping of sponsor reads, self-promotion and subscribe
+  reminders, marked on the scrubber; a picture-in-picture overlay (I) and a shortcuts list (?).
+  Up Next rows show how far each video was watched.
+- **Profiles.** Optional, each with its own library, signed in or on this PC.
+- **Hide the sidebar.** A title bar button and Ctrl+B hide it entirely, and it comes back as it was.
+- **The sleep timer fades out** over its last 30 seconds.
 - **Smooth motion (experimental).** Optional GPU frame interpolation for fixed-quality
   SDR VP9 video up to 1080p, presenting at up to 120 fps. Available in video settings
   and Settings → Videos, with status, audio timing compensation, Energy Saver bypass
@@ -22,6 +50,12 @@ What changed in each release of Koda for Windows, newest first.
   blocked channels. Nothing is replaced, and importing twice adds nothing twice.
 - **Video playlists and Not interested.** A video's menu can save it to a video playlist,
   hide it, or stop recommending its channel; Settings → Videos brings them back.
+
+### Fixed
+
+- **Signed in after a restart.** A saved YouTube Music session now loads again; every restart
+  used to sign the account out without a word.
+- **The mini player** follows Koda's theme rather than Windows'.
 
 ## 0.3.0 - 2026-10-29
 
