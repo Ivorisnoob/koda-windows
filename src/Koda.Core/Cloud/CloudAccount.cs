@@ -15,7 +15,7 @@ namespace Koda.Core.Cloud;
 /// </remarks>
 public sealed partial class CloudAccount : IAsyncDisposable
 {
-    public const string DefaultServer = "https://koda-cloud.ivorisnoob.lol";
+    public const string DefaultServer = "https://koda-cloud.onrender.com";
     private readonly ICloudNative _native;
     private readonly ICloudTransport _http;
     private readonly ISecretStore _secrets;
