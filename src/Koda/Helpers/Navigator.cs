@@ -98,6 +98,7 @@ public static class SongMenu
                 ShareLink.Show(shell.Handle, song);
             }
         }));
+        menu.Items.Add(Item("Send to Device…", "\uE8B6", () => _ = Pages.CloudSendDialog.ShowAsync(Services.CloudHost.ItemFor(song))));
         menu.Items.Add(SuggestLessItem(song));
         if (extra is not null)
         {

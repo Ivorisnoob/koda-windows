@@ -203,6 +203,13 @@ public sealed class LastFmListeningClock
         IsSubmitted = false;
     }
 
+    public void Continue(Guid occurrence, DateTimeOffset startedAt, double heard, bool submitted)
+    {
+        Start(occurrence, startedAt);
+        Heard = Math.Max(0, heard);
+        IsSubmitted = submitted;
+    }
+
     public void Reset()
     {
         Occurrence = null;

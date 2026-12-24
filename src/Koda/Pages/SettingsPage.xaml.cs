@@ -43,6 +43,8 @@ public sealed partial class SettingsPage : Page
         _dividerStyle = (Style)Resources["SettingsDivider"];
     }
 
+    private void OnCloudClick(object sender, RoutedEventArgs e) => Navigator.Go(typeof(CloudPage));
+
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);

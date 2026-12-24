@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Koda.Pages.CloudPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer>
+        <StackPanel Margin="32,24,32,40" MaxWidth="900" HorizontalAlignment="Stretch" Spacing="16">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Koda Cloud" Style="{ThemeResource TitleTextBlockStyle}" />
+                    <TextBlock
+                        x:Name="StatusText"
+                        Style="{ThemeResource BodyTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <ProgressRing
+                    x:Name="BusyRing"
+                    Grid.Column="1"
+                    Width="18"
+                    Height="18"
+                    IsActive="False"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="Talking to Koda Cloud" />
+                <Button
+                    x:Name="SyncButton"
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    Click="OnSyncClick"
+                    ToolTipService.ToolTip="Sync this profile now (Ctrl+R)"
+                    AutomationProperties.Name="Sync now">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Modifiers="Control" Key="R" />
+                    </Button.KeyboardAccelerators>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE895;" FontSize="14" />
+                        <TextBlock Text="Sync now" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <InfoBar x:Name="ErrorBar" Severity="Warning" IsClosable="True" />
+            <InfoBar x:Name="NoticeBar" Severity="Informational" IsClosable="True" />
+
+            <!-- Built in code: the cards for where the account stands, or the step being taken. -->
+            <StackPanel x:Name="Body" Spacing="16" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

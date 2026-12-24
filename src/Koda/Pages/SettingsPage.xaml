@@ -687,6 +687,25 @@
                 </StackPanel>
             </Border>
 
+            <TextBlock Text="Koda Cloud" Style="{ThemeResource BodyStrongTextBlockStyle}" Margin="0,20,0,8" Tag="section" />
+            <Border Style="{StaticResource SettingsCard}">
+                <Grid Style="{StaticResource SettingsRow}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="Koda Cloud" TextWrapping="Wrap" />
+                        <TextBlock
+                            Text="Your likes, playlists and history on every device, end-to-end encrypted"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="Open" Click="OnCloudClick" AutomationProperties.Name="Open Koda Cloud" />
+                </Grid>
+            </Border>
+
             <!-- Appearance -->
             <TextBlock Text="Appearance" Style="{ThemeResource BodyStrongTextBlockStyle}" Margin="0,20,0,8" Tag="section" />
             <Border Style="{StaticResource SettingsCard}">

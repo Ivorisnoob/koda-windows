@@ -405,6 +405,20 @@ public static class Pages
         return new QueuePage([.. songs], token);
     }
 
+    /// <summary>The songs of a <c>music/get_queue</c> answer, in the order asked for. Each entry's
+    /// content is a panel row, or a wrapper holding a song and a video version of it.</summary>
+    public static Song[] QueueSongs(Json root, IReadOnlyList<string> asked)
+    {
+        var found = new Dictionary<string, Song>(StringComparer.Ordinal);
+        foreach (var entry in root["queueDatas"].Array)
+        {
+            var versions = entry["content"].Objects("playlistPanelVideoRenderer")
+                .Select(Rows.SongFromPanel).Where(s => s is not null).Select(s => s!).ToArray();
+            foreach (var song in versions.OrderBy(v => v.IsVideo)) found.TryAdd(song.Id, song);
+        }
+        return [.. asked.Select(id => found.GetValueOrDefault(id)).Where(s => s is not null).Select(s => s!)];
+    }
+
     public static T[] DedupeById<T>(IEnumerable<T> items, Func<T, string> id) where T : notnull
     {
         var seen = new HashSet<string>();

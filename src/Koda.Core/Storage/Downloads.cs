@@ -13,7 +13,7 @@ namespace Koda.Core.Storage;
 /// so it may be called from any thread, and raises <see cref="Changed"/> (off the caller's
 /// thread) whenever a song's state or the list changes.
 /// </summary>
-public sealed class Downloads : IDisposable
+public sealed partial class Downloads : IDisposable
 {
     public enum Phase
     {
@@ -60,7 +60,7 @@ public sealed class Downloads : IDisposable
     /// <param name="streamFailed">Tell the resolver a URL was refused (YouTubeMusic.StreamFailedAsync).</param>
     /// <param name="handler">The transport; tests pass a recorded one.</param>
     public Downloads(AudioStore store, Func<string, CancellationToken, Task<ResolvedStream>> resolve,
-        Func<string, Task> streamFailed, HttpMessageHandler? handler = null)
+        Func<string, Task> streamFailed, HttpMessageHandler? handler = null, string? ownershipFile = null)
     {
         _store = store;
         _resolve = resolve;
@@ -77,6 +77,8 @@ public sealed class Downloads : IDisposable
             _states[song.Id] = entry.IsComplete ? State.Downloaded : State.Waiting;
             if (!entry.IsComplete) _queue.Add(song.Id);
         }
+
+        ReadOwnership(ownershipFile);
 
         // Restore the on-disk lossless file mapping.
         try
@@ -183,9 +185,20 @@ public sealed class Downloads : IDisposable
     {
         var fresh = songs.ToArray();
         if (fresh.Length == 0) return;
+        lock (_lock)
+        {
+            var count = _manualDownloadIds.Count;
+            _manualDownloadIds.UnionWith(fresh.Select(s => s.Id));
+            if (count != _manualDownloadIds.Count) SaveOwnership();
+        }
+        DownloadTracks(fresh);
+    }
+
+    private void DownloadTracks(Song[] fresh, bool allowLossless = true)
+    {
 
         // Lossless download from the listener's server when they have set one up.
-        if (Settings.Current.UsesLosslessServer)
+        if (allowLossless && Settings.Current.UsesLosslessServer)
         {
             foreach (var song in fresh)
             {
@@ -345,6 +358,8 @@ public sealed class Downloads : IDisposable
         var ids = songs.Select(s => s.Id).ToHashSet();
         lock (_lock)
         {
+            _manualDownloadIds.ExceptWith(ids);
+            SaveOwnership();
             foreach (var id in ids)
             {
                 if (_running.Remove(id, out var running)) running.Cancel();
