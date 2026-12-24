@@ -13,6 +13,8 @@ What changed in each release of Koda for Windows, newest first.
 - **Songs start faster too.** The next three songs in the queue are made ready in the background,
   so skipping to them is instant (not on metered connections), and a song no longer stops
   because the connection dropped for a moment.
+- **A proper installer.** Setup now has a welcome page and the licence, and lets you choose the
+  folder and whether you want a desktop shortcut. Updates remember both.
 
 ## 0.5.0 - 2026-12-20
 

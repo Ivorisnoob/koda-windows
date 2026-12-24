@@ -12,8 +12,13 @@
   administrator rights: the app stays where the user can reach it, and Windows
   Installer keeps track of it for uninstall and repair.
 
+  The wizard is WiX's own: welcome, licence, folder, then a page of Koda's for the
+  desktop shortcut. The folder and that choice are remembered, so an update installs
+  where the last version was and doesn't ask again.
+
   Build it with the release publish output:
-      wix build installer\Koda.wxs -arch x64 `
+      wix extension add -g WixToolset.UI.wixext/5.0.2
+      wix build installer\Koda.wxs -arch x64 -ext WixToolset.UI.wixext `
           -d PublishDir=<publish folder> -d ProductVersion=0.1.0.0 -o Koda.msi
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
@@ -31,6 +36,55 @@
                   DowngradeErrorMessage="A newer version of Koda is already installed." />
 
     <MediaTemplate EmbedCab="yes" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)License.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(sys.SOURCEFILEDIR)assets\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(sys.SOURCEFILEDIR)assets\dialog.bmp" />
+
+    <!-- What the last version was installed with. "first" keeps these from running again after
+         the wizard, where they would undo what was chosen in it. -->
+    <Property Id="LASTFOLDER">
+      <RegistrySearch Id="LastFolder" Root="HKCU" Key="Software\Koda" Name="InstallFolder" Type="raw" />
+    </Property>
+    <Property Id="LASTDESKTOP">
+      <RegistrySearch Id="LastDesktop" Root="HKCU" Key="Software\Koda" Name="DesktopShortcut" Type="raw" />
+    </Property>
+    <Property Id="DESKTOPSHORTCUT" Secure="yes" />
+    <SetProperty Action="UseLastFolder" Id="INSTALLFOLDER" Value="[LASTFOLDER]" After="AppSearch" Sequence="first"
+                 Condition="LASTFOLDER AND NOT INSTALLFOLDER AND NOT Installed" />
+    <!-- On for a new install. An update adds no shortcut that wasn't there before. -->
+    <SetProperty Action="UseDesktopShortcut" Id="DESKTOPSHORTCUT" Value="1" After="UseLastFolder" Sequence="first"
+                 Condition="NOT Installed AND (LASTDESKTOP OR NOT WIX_UPGRADE_DETECTED)" />
+
+    <UI>
+      <Dialog Id="ShortcutsDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Desktop" Type="CheckBox" X="20" Y="62" Width="320" Height="17"
+                 Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="Put a &amp;shortcut on the desktop" />
+        <Control Id="StartNote" Type="Text" X="20" Y="90" Width="320" Height="30" NoPrefix="yes"
+                 Text="Koda is always added to the Start menu. You can pin it to the taskbar from there." />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Shortcuts" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Choose where you want to find Koda." />
+      </Dialog>
+
+      <!-- Between the folder page and the last one. The later order wins over WiX's own step. -->
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="ShortcutsDlg" Order="10"
+               Condition="WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID=&quot;1&quot;" />
+      <Publish Dialog="ShortcutsDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" />
+      <Publish Dialog="ShortcutsDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ShortcutsDlg" Order="10"
+               Condition="NOT Installed" />
+    </UI>
 
     <!-- The app itself: the self-contained publish output, unchanged. -->
     <StandardDirectory Id="LocalAppDataFolder">
@@ -65,6 +119,35 @@
         </Component>
       </Directory>
     </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcutComponent" Guid="*" Condition="DESKTOPSHORTCUT">
+        <Shortcut Id="DesktopShortcut"
+                  Name="Koda"
+                  Description="A music player for Windows, powered by YouTube Music."
+                  Target="[INSTALLFOLDER]Koda.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="no"
+                  Icon="AppIcon.ico">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="Koda.Desktop" />
+        </Shortcut>
+        <RegistryValue Root="HKCU"
+                       Key="Software\Koda"
+                       Name="DesktopShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Component Id="InstallFolderComponent" Directory="INSTALLFOLDER" Guid="*">
+      <RegistryValue Root="HKCU"
+                     Key="Software\Koda"
+                     Name="InstallFolder"
+                     Type="string"
+                     Value="[INSTALLFOLDER]"
+                     KeyPath="yes" />
+    </Component>
 
     <Icon Id="AppIcon.ico" SourceFile="$(var.PublishDir)\Assets\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />

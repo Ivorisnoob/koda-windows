@@ -98,7 +98,10 @@ if ($wix) {
     Write-Host '==> Packaging the MSI'
     $msi = Join-Path $Output "msi\Koda-$version-win-$Runtime.msi"
     New-Item -ItemType Directory -Force -Path (Split-Path $msi) | Out-Null
-    & $wix.Source build (Join-Path $repo 'installer\Koda.wxs') -arch $Runtime `
+    # The wizard's pages. Adding it again does nothing.
+    & $wix.Source extension add -g WixToolset.UI.wixext/5.0.2
+    if ($LASTEXITCODE -ne 0) { throw "The WiX wizard extension could not be added ($LASTEXITCODE)" }
+    & $wix.Source build (Join-Path $repo 'installer\Koda.wxs') -arch $Runtime -ext WixToolset.UI.wixext `
         "-d" "PublishDir=$publish" "-d" "ProductVersion=$version" -o $msi
     if ($LASTEXITCODE -ne 0) { throw "MSI packaging failed ($LASTEXITCODE)" }
 } else {

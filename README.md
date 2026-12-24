@@ -59,7 +59,7 @@ Both downloads are for Windows 11 on x64 and carry everything they need.
 
 | File | What it is |
 |---|---|
-| `Koda-<version>-win-x64.msi` | **The installer.** Double-click it: Koda lands in your own Programs folder with a Start menu entry. No administrator rights needed. Installing a newer version replaces the old one and keeps your library. |
+| `Koda-<version>-win-x64.msi` | **The installer.** Double-click it: choose a folder (your own Programs folder by default) and whether you want a desktop shortcut. No administrator rights needed. Installing a newer version replaces the old one and keeps your library. |
 | `Koda-<version>-win-x64-portable.zip` | **Portable.** Unzip anywhere and run `Koda.exe`. Nothing is installed or registered. |
 
 The release is not code-signed, so SmartScreen may say the file is unrecognised: choose
