@@ -68,7 +68,7 @@ internal sealed class SmoothMotionPlayback
         Stop(); SetStatus(enabled ? "Ready: play a video at 1080p or lower" : "Off");
     }
 
-    public void Update(bool enabled, bool separateAudio, bool live, bool playing, bool buffering, double speed, double sourceFps, int maxFps)
+    public void Update(bool enabled, bool live, bool playing, bool buffering, double speed, double sourceFps, int maxFps)
     {
         _requestedFps = maxFps;
         _displayHz = DisplayRefresh.For(_target);
@@ -79,7 +79,6 @@ internal sealed class SmoothMotionPlayback
             : _failed ? _failureStatus
             : Koda.Services.EnergySaver.IsOn ? "Paused: Energy Saver"
             : live ? "Not available for live video"
-            : !separateAudio ? "Choose a fixed VP9 quality to use smooth motion"
             : speed != 1 ? "Paused: available at normal speed"
             : sourceFps >= targetFps * 0.95 ? "Not needed: video is already near the output rate"
             : sourceFps < 17 ? "Waiting for video frame rate"

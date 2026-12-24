@@ -21,21 +21,20 @@ public sealed class Fmp4Audio
     /// <summary>One moof/mdat pair: where it starts and when, in <see cref="Timescale"/> ticks.</summary>
     public readonly record struct Fragment(long Offset, long StartTicks);
 
-    /// <summary>One AAC frame: its bytes in the file and its place in time, in ticks.</summary>
-    public readonly record struct Frame(long Offset, int Size, long StartTicks, long DurationTicks);
+    /// <summary>One frame: its bytes in the file and its place in time, in ticks. A picture with
+    /// B-frames is shown <c>CompositionTicks</c> after it is decoded; sound never is.</summary>
+    public readonly record struct Frame(long Offset, int Size, long StartTicks, long DurationTicks, long CompositionTicks = 0);
 
     private readonly ReadAt _read;
     private readonly long _length;
     private readonly uint _defaultDuration;
     private readonly uint _defaultSize;
+    private readonly AudioConfig _config;
 
     public uint Timescale { get; }
     public long DurationTicks { get; }
     public int SampleRate { get; }
     public int Channels { get; }
-    /// <summary>The ADTS profile (audio object type minus one, LC for HE-AAC's core).</summary>
-    public int Profile { get; }
-    public int SamplingIndex { get; }
     public IReadOnlyList<Fragment> Fragments { get; }
 
     public TimeSpan Duration => TimeSpan.FromSeconds((double)DurationTicks / Timescale);
@@ -49,8 +48,7 @@ public sealed class Fmp4Audio
         DurationTicks = duration;
         SampleRate = config.SampleRate;
         Channels = config.Channels;
-        Profile = config.Profile;
-        SamplingIndex = config.SamplingIndex;
+        _config = config;
         _defaultDuration = defaultDuration;
         _defaultSize = defaultSize;
         Fragments = fragments;
@@ -77,29 +75,12 @@ public sealed class Fmp4Audio
         }
         if (moov is null) throw new InvalidDataException("no moov box");
 
-        var mdhd = Find(moov, "trak", "mdia", "mdhd") ?? throw new InvalidDataException("no mdhd");
-        uint timescale;
-        long duration;
-        if (mdhd.Span[0] == 1)
-        {
-            timescale = BinaryPrimitives.ReadUInt32BigEndian(mdhd.Span[20..]);
-            duration = (long)BinaryPrimitives.ReadUInt64BigEndian(mdhd.Span[24..]);
-        }
-        else
-        {
-            timescale = BinaryPrimitives.ReadUInt32BigEndian(mdhd.Span[12..]);
-            duration = BinaryPrimitives.ReadUInt32BigEndian(mdhd.Span[16..]);
-        }
+        var (timescale, duration) = MediaTime(moov);
 
         var stsd = Find(moov, "trak", "mdia", "minf", "stbl", "stsd") ?? throw new InvalidDataException("no stsd");
         var config = AudioConfig.FromStsd(stsd.Span);
 
-        uint defaultDuration = 1024, defaultSize = 0;
-        if (Find(moov, "mvex", "trex") is { } trex)
-        {
-            defaultDuration = BinaryPrimitives.ReadUInt32BigEndian(trex.Span[12..]);
-            defaultSize = BinaryPrimitives.ReadUInt32BigEndian(trex.Span[16..]);
-        }
+        var (defaultDuration, defaultSize) = TrackDefaults(moov, 1024);
 
         List<Fragment> fragments;
         if (sidx is not null)
@@ -122,6 +103,22 @@ public sealed class Fmp4Audio
         if (fragments.Count == 0) throw new InvalidDataException("no fragments");
         return new Fmp4Audio(read, length, timescale, duration, config, defaultDuration, defaultSize, fragments);
     }
+
+    /// <summary>The track's timescale and its length in it, from a moov box's body.</summary>
+    internal static (uint Timescale, long Duration) MediaTime(ReadOnlyMemory<byte> moov)
+    {
+        var mdhd = Find(moov, "trak", "mdia", "mdhd") ?? throw new InvalidDataException("no mdhd");
+        var span = mdhd.Span;
+        return span[0] == 1
+            ? (BinaryPrimitives.ReadUInt32BigEndian(span[20..]), (long)BinaryPrimitives.ReadUInt64BigEndian(span[24..]))
+            : (BinaryPrimitives.ReadUInt32BigEndian(span[12..]), BinaryPrimitives.ReadUInt32BigEndian(span[16..]));
+    }
+
+    /// <summary>A frame's length and size where its fragment doesn't say.</summary>
+    internal static (uint Duration, uint Size) TrackDefaults(ReadOnlyMemory<byte> moov, uint duration) =>
+        Find(moov, "mvex", "trex") is { } trex
+            ? (BinaryPrimitives.ReadUInt32BigEndian(trex.Span[12..]), BinaryPrimitives.ReadUInt32BigEndian(trex.Span[16..]))
+            : (duration, 0);
 
     /// <summary>The fragment holding <paramref name="ticks"/>, by the index's start times.</summary>
     public int FragmentAt(long ticks)
@@ -146,21 +143,8 @@ public sealed class Fmp4Audio
     }
 
     /// <summary>The frame's bytes behind a 7-byte ADTS header.</summary>
-    public async Task<byte[]> AdtsFrameAsync(Frame frame, CancellationToken cancellation = default)
-    {
-        var payload = await ReadExactAsync(_read, frame.Offset, frame.Size, cancellation);
-        var length = payload.Length + 7;
-        var adts = new byte[length];
-        adts[0] = 0xFF;
-        adts[1] = 0xF1; // MPEG-4, layer 0, no CRC
-        adts[2] = (byte)((Profile << 6) | (SamplingIndex << 2) | ((Channels >> 2) & 1));
-        adts[3] = (byte)(((Channels & 3) << 6) | (length >> 11));
-        adts[4] = (byte)((length >> 3) & 0xFF);
-        adts[5] = (byte)(((length & 7) << 5) | 0x1F);
-        adts[6] = 0xFC;
-        payload.CopyTo(adts, 7);
-        return adts;
-    }
+    public async Task<byte[]> AdtsFrameAsync(Frame frame, CancellationToken cancellation = default) =>
+        _config.Adts(await ReadExactAsync(_read, frame.Offset, frame.Size, cancellation));
 
     // MARK: Boxes
 
@@ -191,7 +175,7 @@ public sealed class Fmp4Audio
     }
 
     /// <summary>The body of the box at the end of <paramref name="path"/>, searched from a box body.</summary>
-    private static ReadOnlyMemory<byte>? Find(ReadOnlyMemory<byte> body, params string[] path)
+    internal static ReadOnlyMemory<byte>? Find(ReadOnlyMemory<byte> body, params string[] path)
     {
         var current = body;
         foreach (var name in path)
@@ -225,9 +209,8 @@ public sealed class Fmp4Audio
         return null;
     }
 
-    private static List<Fragment> FragmentsFromSidx(byte[] sidx, long sidxEnd, uint timescale, out long total)
+    internal static List<Fragment> FragmentsFromSidx(ReadOnlySpan<byte> s, long sidxEnd, uint timescale, out long total)
     {
-        var s = sidx.AsSpan();
         var version = s[0];
         var sidxScale = BinaryPrimitives.ReadUInt32BigEndian(s[8..]);
         long earliest, firstOffset;
@@ -339,8 +322,9 @@ public sealed class Fmp4Audio
                     if ((flags & 0x100) != 0) { duration = BinaryPrimitives.ReadUInt32BigEndian(body[p..]); p += 4; }
                     if ((flags & 0x200) != 0) { sampleSize = BinaryPrimitives.ReadUInt32BigEndian(body[p..]); p += 4; }
                     if ((flags & 0x400) != 0) p += 4;
-                    if ((flags & 0x800) != 0) p += 4;
-                    frames.Add(new Frame(dataPos, (int)sampleSize, time, duration));
+                    long composition = 0;
+                    if ((flags & 0x800) != 0) { composition = BinaryPrimitives.ReadInt32BigEndian(body[p..]); p += 4; }
+                    frames.Add(new Frame(dataPos, (int)sampleSize, time, duration, composition));
                     dataPos += sampleSize;
                     time += duration;
                 }
@@ -351,8 +335,25 @@ public sealed class Fmp4Audio
     }
 
     /// <summary>The AAC setup from the sample entry's esds (AudioSpecificConfig).</summary>
-    private readonly record struct AudioConfig(int SampleRate, int Channels, int Profile, int SamplingIndex)
+    /// <param name="Profile">The ADTS profile (audio object type minus one, LC for HE-AAC's core).</param>
+    internal readonly record struct AudioConfig(int SampleRate, int Channels, int Profile, int SamplingIndex)
     {
+        /// <summary>The frame behind a 7-byte ADTS header.</summary>
+        public byte[] Adts(ReadOnlySpan<byte> payload)
+        {
+            var length = payload.Length + 7;
+            var adts = new byte[length];
+            adts[0] = 0xFF;
+            adts[1] = 0xF1; // MPEG-4, layer 0, no CRC
+            adts[2] = (byte)((Profile << 6) | (SamplingIndex << 2) | ((Channels >> 2) & 1));
+            adts[3] = (byte)(((Channels & 3) << 6) | (length >> 11));
+            adts[4] = (byte)((length >> 3) & 0xFF);
+            adts[5] = (byte)(((length & 7) << 5) | 0x1F);
+            adts[6] = 0xFC;
+            payload.CopyTo(adts.AsSpan(7));
+            return adts;
+        }
+
         private static readonly int[] Rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
 
         public static AudioConfig FromStsd(ReadOnlySpan<byte> stsd)

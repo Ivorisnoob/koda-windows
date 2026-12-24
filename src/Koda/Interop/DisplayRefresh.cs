@@ -22,6 +22,21 @@ internal static class DisplayRefresh
         return double.NaN;
     }
 
+    /// <summary>The shorter side, in pixels, of the screen a picture is on; 0 when unknown.</summary>
+    public static int LinesFor(VideoSurface? surface)
+    {
+        try
+        {
+            if (surface?.XamlRoot is not { } root) return 0;
+            var hwnd = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>(), Device = "" };
+            if (!GetMonitorInfoW(MonitorFromWindow(hwnd, 2), ref info)) return 0;
+            return Math.Min(info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top);
+        }
+        catch (Exception error) { System.Diagnostics.Debug.WriteLine($"Display size: {error.Message}"); }
+        return 0;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct MonitorInfo
     {

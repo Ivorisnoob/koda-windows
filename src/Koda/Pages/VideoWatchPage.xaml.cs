@@ -46,7 +46,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         _hideTimer.Interval = TimeSpan.FromSeconds(3);
         _hideTimer.IsRepeating = false;
         _hideTimer.Tick += (_, _) => OnControlsIdle();
-        Scrubbing.Attach(Scrubber, on => _scrubbing = on, Player.Seek, () => Player.HasVideo);
+        Scrubbing.Attach(Scrubber, on => _scrubbing = on, place => Player.Seek(place), () => Player.HasVideo);
         Scrubber.ValueChanged += (_, _) =>
         {
             if (_scrubbing) DrawTime(Scrubber.Value);
@@ -285,7 +285,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
                 GroupName = "VideoChapter",
                 IsChecked = chapter == current,
             };
-            item.Click += (_, _) => Player.Seek(chapter.Start);
+            item.Click += (_, _) => Player.Seek(chapter.Start, precise: true);
             return (MenuFlyoutItemBase)item;
         }).ToArray();
     }
@@ -819,7 +819,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
             GroupName = "VideoQuality",
             IsChecked = Player.Quality == height,
         };
-        item.Click += (_, _) => _ = Player.SetQualityAsync(height);
+        item.Click += (_, _) => Player.SetQuality(height);
         return item;
     }
 

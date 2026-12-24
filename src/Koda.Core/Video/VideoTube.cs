@@ -186,7 +186,7 @@ public sealed partial class YouTubeMusic
             new JsonObject { ["channelIds"] = new JsonArray(channelId) }, cancellation, Signing.Required);
     }
 
-    /// <summary>A video's DASH stream, built from the same visionOS <c>/player</c> answer the
+    /// <summary>A video's picture and sound files, from the same visionOS <c>/player</c> answer the
     /// music streams use.</summary>
     public Task<VideoStream> VideoStreamAsync(string videoId, CancellationToken cancellation = default) =>
         _streams.ResolveVideoAsync(videoId, cancellation);

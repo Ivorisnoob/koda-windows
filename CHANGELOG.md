@@ -4,6 +4,15 @@ What changed in each release of Koda for Windows, newest first.
 
 ## Unreleased
 
+- **Videos start and seek much faster.** A video starts in about a second, jumps land quickly,
+  and going back to a video you just watched is almost instant. Changing the quality no longer
+  interrupts it.
+- **Videos look after themselves.** On a slow connection the picture gets softer instead of
+  stopping, and sharpens again when the connection recovers. After a dropped connection a video
+  carries on where it was. A size you pick yourself is always kept.
+- **Songs start faster too.** The next three songs in the queue are made ready in the background,
+  so skipping to them is instant (not on metered connections), and a song no longer stops
+  because the connection dropped for a moment.
 - **Smooth motion (experimental).** Optional GPU frame interpolation for fixed-quality
   SDR VP9 video up to 1080p, presenting at up to 120 fps. Available in video settings
   and Settings → Videos, with status, audio timing compensation, Energy Saver bypass

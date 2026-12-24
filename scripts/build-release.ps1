@@ -88,7 +88,7 @@ if ($CertificateThumbprint) {
 # The MSI needs no certificate: Windows Installer installs an unsigned package
 # without complaint. It is the installer people can use today.
 $wix = Get-Command wix -ErrorAction SilentlyContinue
-if (-not $wix -and (Test-Path 'F:\Tools\koda\wix\wix.exe')) { $wix = Get-Command 'F:\Tools\koda\wix\wix.exe' }
+if (-not $wix -and (Test-Path 'E:\Tools\koda\wix\wix.exe')) { $wix = Get-Command 'E:\Tools\koda\wix\wix.exe' }
 if ($wix) {
     Write-Host '==> Packaging the MSI'
     $msi = Join-Path $Output "msi\Koda-$version-win-$Runtime.msi"

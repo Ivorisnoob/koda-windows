@@ -5,8 +5,8 @@ using System.Text;
 namespace Koda.Playback;
 
 /// <summary>
-/// A diagnostic trace of video starts and seeks: what the picture's player, the sound's player
-/// and their shared clock each report, to <c>video-trace.txt</c> in the data folder. Lines are
+/// A diagnostic trace of video starts and seeks: what was asked for
+/// and what the player reports, to <c>video-trace.txt</c> in the data folder. Lines are
 /// written on the UI thread as they happen; the file restarts once it passes 512 KB.
 /// </summary>
 internal static class VideoTrace

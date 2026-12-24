@@ -57,7 +57,7 @@ public sealed partial class VideoDiagnosticsPanel : Grid
         var table = new Grid { ColumnSpacing = 10, RowSpacing = 2 };
         table.ColumnDefinitions.Add(new() { Width = new GridLength(100) });
         table.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        foreach (var name in new[] { "Video", "Picture", "Format", "Playback", "Stream bitrate", "Buffer fill", "FPS limits", "Frames", "Intermediate", "Missed / skipped", "Submit / delay", "GPU" })
+        foreach (var name in new[] { "Video", "Picture", "Format", "Playback", "Stream bitrate", "Ready ahead", "Connection", "FPS limits", "Frames", "Intermediate", "Missed / skipped", "Submit / delay", "GPU" })
         {
             int row = table.RowDefinitions.Count; table.RowDefinitions.Add(new() { Height = GridLength.Auto });
             var label = Text(name, 11); label.Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 195, 195, 195));
@@ -99,7 +99,8 @@ public sealed partial class VideoDiagnosticsPanel : Grid
         Set("Format", info.Format);
         Set("Playback", $"{info.State} · {info.Speed:0.##}× · {info.Position:0.0} / {info.Duration:0.0} s");
         Set("Stream bitrate", info.StreamBitrate > 0 ? $"{info.StreamBitrate / 1_000_000.0:0.00} Mb/s (nominal)" : "Unavailable");
-        Set("Buffer fill", double.IsFinite(info.BufferFill) ? $"{info.BufferFill:P0} (Windows)" : "Unavailable from this source");
+        Set("Ready ahead", $"{info.SecondsAhead:0} s");
+        Set("Connection", info.Connection > 0 ? $"{info.Connection / 1_000_000:0.0} Mb/s" : "Not measured yet");
         var display = double.IsFinite(m.DisplayHz) ? $"{m.DisplayHz:0.##} Hz display" : "display unknown (60 fps safety limit)";
         Set("FPS limits", $"{m.RequestedFps} requested · {m.TargetFps:0.##} target · {display}");
         Set("Frames", $"{c.Captured:N0} captured · {c.Presented:N0} presented");

@@ -370,6 +370,11 @@ public sealed class AudioStore
         }
     }
 
+    public bool IsInUse(string videoId)
+    {
+        lock (_lock) return _inUse.ContainsKey(videoId);
+    }
+
     public void EndUse(string videoId)
     {
         lock (_lock)

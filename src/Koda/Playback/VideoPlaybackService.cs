@@ -9,79 +9,79 @@ using System.Threading;
 using System.Threading.Tasks;
 using Koda.Core;
 using Koda.Core.Video;
+using Koda.Core.Video.Streaming;
 using Koda.Helpers;
+using Koda.Interop;
 using Koda.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Media;
 using Windows.Media.Core;
 using Windows.Media.Playback;
-using Windows.Media.Streaming.Adaptive;
-using Windows.Storage.Streams;
+using Windows.Networking.Connectivity;
 using MediaPlayerElement = Koda.Controls.VideoSurface;
 
 namespace Koda.Playback;
 
 /// <summary>
-/// The one video player: what's on, its DASH stream on Windows' MediaPlayer, the state its
+/// The one video player: what's on, its stream on Windows' MediaPlayer, the state its
 /// controls draw (time, playing, buffering), its settings (quality, speed, captions), full
 /// screen and theater, and keeping it out of the music's way: starting a video pauses the
 /// songs, and a song starting pauses the video. It outlives the watch page: leaving the page
 /// keeps the video going in the bar, remembers where each video got to, and at the end moves
 /// on to Up Next.
 ///
-/// Mac hands YouTube's HLS master to AVPlayer. Windows refuses it, so the stream is the
-/// on-demand DASH manifest <see cref="DashManifest"/> builds from the same /player answer;
-/// AdaptiveMediaSource switches and seeks natively. A chosen quality is a new source, not a
-/// raised bitrate, because Windows ignores a raised DesiredMinBitrate mid-play.
+/// The bytes are Koda's own business (<see cref="VideoSource"/>, over Koda.Core's
+/// Video\Streaming): one player takes picture and sound together, a change of quality happens
+/// inside the playing source, and expired links and dropped connections are mended under it.
+/// What reaches this class is only what can't be mended there.
 /// </summary>
 public sealed class VideoPlaybackService
 {
     public static VideoPlaybackService Instance { get; } = new();
 
-    private readonly MediaPlayer _player = new();
+    private readonly MediaPlayer _player = new() { AutoPlay = false };
     private readonly SmoothMotionPlayback _smooth;
     private double _smoothAudioDelay;
-    private double _sourceFps;
-    private int? _bufferStatsError;
-
-    /// <summary>The soundtrack, beside a VP9 picture that plays as a file in <see cref="_player"/>.
-    /// Idle while the DASH manifest plays both.</summary>
-    private readonly MediaPlayer _audio = new();
     private readonly HttpClient _http = new();
+    private readonly ConnectionSpeed _speed = new();
     private DispatcherQueueTimer? _tick;
     private DispatcherQueueTimer? _sync;
+    private DispatcherQueueTimer? _forget;
+    private VideoSource? _source;
+    private CancellationTokenSource _opening = new();
 
-    /// <summary>
-    /// The one clock a VP9 picture and its sound both play to. It is never moved: a
-    /// MediaTimelineController given a new Position keeps counting from the old one for seconds,
-    /// ignores Pause meanwhile, and the sound's player loses its place (the picture moves in
-    /// silence). Nor is it swapped under open players: each then catches up on its own, the
-    /// sound seconds behind the picture. So each opened video gets one clock from zero, attached
-    /// before its files open, and places are set with <see cref="_offset"/>
-    /// (TimelineControllerPositionOffset on both players): the place is the clock's time plus the
-    /// offset. A seek changes the offset; the clock only ever starts and pauses.
-    /// </summary>
-    private MediaTimelineController _clock;
+    /// <summary>What was downloaded of the last few videos, newest first, so going back to one
+    /// starts at once. Let go five minutes after the last video closes.</summary>
+    private readonly List<(string Id, SegmentStore Store)> _stores = [];
 
-    /// <summary>The clock was paused because the picture or the sound ran dry, and runs again
-    /// once both have caught up.</summary>
-    private bool _held;
-    private DateTimeOffset _heldSince;
-
-    /// <summary>Where the current clock's zero is in the video, in seconds.</summary>
-    private double _offset;
-    private bool _videoReady;
-    private bool _audioReady;
+    /// <summary>The place a start or seek is going to, until the picture is there.</summary>
     private double? _waitingFor;
     private DateTimeOffset _waitingSince;
+    private int _nudges;
+
+    /// <summary>Since when the player has been waiting with nothing left to download: a slow line
+    /// is waited out, a stuck player isn't.</summary>
+    private DateTimeOffset _idleSince;
     private bool _wasBuffering;
 
-    /// <summary>The picture is a VP9 file and the sound plays in <see cref="_audio"/>.</summary>
-    private bool _direct;
+    /// <summary>
+    /// The place a seek went to while paused: Windows shows the keyframe before it and says that
+    /// is where it is, so the scrubber goes by this until the video plays.
+    /// </summary>
+    private double? _soughtPaused;
 
-    /// <summary>VP9 failed or stalled on this video: it plays the manifest's H.264 from then on.</summary>
-    private bool _directFailed;
+    /// <summary>VP9 wouldn't decode on this video: it plays in H.264 from then on.</summary>
+    private bool _vp9Failed;
+
+    /// <summary>The size was picked for this video in its menu, so it stays whatever the
+    /// connection does. The size from Settings is where a video starts, and gives way to a
+    /// smaller one rather than stop.</summary>
+    private bool _pinned;
+
+    /// <summary>The connection was lost for good: the video goes on by itself when it is back.</summary>
+    private bool _lostConnection;
+    private DateTimeOffset _lastTrouble = DateTimeOffset.MinValue;
+    private string? _preparedNext;
 
     private static readonly Lazy<Task<bool>> Vp9Decodes = new(async () =>
     {
@@ -102,18 +102,16 @@ public sealed class VideoPlaybackService
     private DispatcherQueueTimer? _autoplayTimer;
     private DispatcherQueue? _dispatch;
     private MediaPlayerElement? _element;
-    private InMemoryRandomAccessStream? _manifestStream;
-    private AdaptiveMediaSource? _adaptive;
     private VideoStream? _stream;
     private int _generation;
     private double _pendingPosition;
+    private double _openedAt;
     private double _duration;
     private double _lastSavedPosition = -1;
     private bool _shouldPlay;
     private bool _recovering;
     private int _recoverAttempts;
     private DateTimeOffset _bufferingSince = DateTimeOffset.MaxValue;
-    private DateTimeOffset _lastDownloadFailure = DateTimeOffset.MinValue;
     private bool _musicPausedForVideo;
     private List<(double Start, double End, string Text)> _cues = [];
     private VideoCaptionTrack[] _captionTracks = [];
@@ -133,24 +131,10 @@ public sealed class VideoPlaybackService
         _player.AudioCategory = MediaPlayerAudioCategory.Movie;
         _player.Volume = Math.Clamp(App.Volume / 100, 0, 1);
         _player.MediaOpened += (_, _) => OnDispatch(OnOpened);
-        _player.MediaEnded += (_, _) => OnDispatch(() =>
-        {
-            // A delayed soundtrack finishes on the shared clock, one source frame later.
-            if (!_direct || _smoothAudioDelay <= 0) OnEnded();
-        });
+        _player.MediaEnded += (_, _) => OnDispatch(OnEnded);
         _player.MediaFailed += (_, args) => OnDispatch(() => OnFailed(args));
         _player.PlaybackSession.PlaybackStateChanged += (_, _) => OnDispatch(OnStateChanged);
-
-        _audio.CommandManager.IsEnabled = false;
-        _audio.AudioCategory = MediaPlayerAudioCategory.Movie;
-        _audio.Volume = _player.Volume;
-        _audio.MediaOpened += (_, _) => OnDispatch(OnAudioOpened);
-        _audio.MediaFailed += (_, args) => OnDispatch(() =>
-        {
-            if (_direct) OnFailed(args);
-        });
-        _audio.PlaybackSession.PlaybackStateChanged += (_, _) => OnDispatch(() => Changed?.Invoke());
-        _clock = CreateClock();
+        NetworkInformation.NetworkStatusChanged += _ => OnDispatch(OnNetworkChanged);
         _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", ClientProfiles.Default.BrowserUserAgent);
     }
 
@@ -167,34 +151,31 @@ public sealed class VideoPlaybackService
     public bool IsLoading { get; private set; }
 
     /// <summary>Playing, or meant to be and waiting for the picture: the button shows Pause.</summary>
-    public bool IsPlaying => _direct
-        ? _shouldPlay && Error is null
-        : _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+    public bool IsPlaying => _shouldPlay && Error is null;
 
-    /// <summary>Waiting for the picture: a start, seek or quality change not yet moving, or a
-    /// player (or the shared clock) out of data while it should be playing.</summary>
-    public bool IsBuffering => _shouldPlay && Error is null && (_waitingFor is not null || (_direct
-        ? _clock.State == MediaTimelineControllerState.Stalled || Waiting(_player) || Waiting(_audio)
-        : Waiting(_player)));
+    /// <summary>Waiting for the picture long enough to say so; a quick seek never shows it.</summary>
+    public bool IsBuffering => _wasBuffering && _shouldPlay && Error is null;
+
+    /// <summary>A start or seek not there yet, or a player out of data while it should be playing.</summary>
+    private bool IsWaiting => _shouldPlay && Error is null && HasVideo && !IsLoading
+        && (_waitingFor is not null
+            || _player.PlaybackSession.PlaybackState is MediaPlaybackState.Buffering or MediaPlaybackState.Opening);
 
     public string? Error { get; private set; }
 
     /// <summary>Where the picture is, or is going: while a start or seek loads, the place asked
-    /// for, so the scrubber holds still and a second skip adds to the first. Otherwise read from
-    /// the picture's player in both modes: just after a start the shared clock can still report
-    /// the place it started from.</summary>
-    public double Position => _waitingFor ?? _player.PlaybackSession.Position.TotalSeconds;
+    /// for, so the scrubber holds still and a second skip adds to the first.</summary>
+    public double Position => _waitingFor ?? _soughtPaused ?? _player.PlaybackSession.Position.TotalSeconds;
 
     public double Duration => _duration > 0 ? _duration : _player.PlaybackSession.NaturalDuration.TotalSeconds;
 
+    private IReadOnlyList<MediaFormat> Ladder => _stream?.Ladder(_vp9 && !_vp9Failed) ?? [];
+
     /// <summary>The Quality menu: VP9 where this PC decodes it, H.264 where it doesn't.</summary>
-    public IReadOnlyList<VideoQuality> Qualities => _stream?.Choices(_vp9 && !_directFailed) ?? [];
+    public IReadOnlyList<VideoQuality> Qualities => [.. Ladder.Select(f => new VideoQuality(f.Lines, f.Fps, f.Bandwidth))];
 
-    /// <summary>0 is Auto; otherwise the height the source was held to.</summary>
+    /// <summary>0 is Auto; otherwise the height chosen.</summary>
     public int Quality { get; private set; }
-
-    /// <summary>What is on screen now: the VP9 file or the H.264 manifest, for the menu's note.</summary>
-    public bool IsDirect => _direct;
 
     public double Speed { get; private set; } = 1;
 
@@ -238,26 +219,11 @@ public sealed class VideoPlaybackService
     internal VideoDiagnostics Diagnostics()
     {
         var session = _player.PlaybackSession;
-        var height = (int)Math.Min(session.NaturalVideoWidth, session.NaturalVideoHeight);
-        var rung = (_direct ? _stream?.Direct : _stream?.Qualities)?.FirstOrDefault(q => q.Height == height);
-        if (!_direct && _adaptive?.CurrentPlaybackBitrate is > 0)
-            rung = _stream?.Qualities.FirstOrDefault(q => q.Bandwidth == _adaptive.CurrentPlaybackBitrate) ?? rung;
+        var format = _source?.Quality;
         return new(Current?.Id ?? "", session.NaturalVideoWidth, session.NaturalVideoHeight,
-            _direct ? "VP9 · SDR · separate audio" : "H.264 · DASH · adaptive audio/video",
-            rung?.Fps ?? _sourceFps, IsLoading ? "Opening" : IsBuffering ? "Buffering" : IsPlaying ? "Playing" : "Paused",
-            Position, Duration, Speed, ReadBufferProgress(session), rung?.Bandwidth ?? 0, _smooth.Diagnostics);
-    }
-
-    private double ReadBufferProgress(MediaPlaybackSession session)
-    {
-        return VideoStatistics.BufferProgress(session, error =>
-        {
-            if (_bufferStatsError != error.HResult)
-            {
-                _bufferStatsError = error.HResult;
-                VideoTrace.Write($"Buffer statistics unavailable: {error}");
-            }
-        });
+            format is null ? "" : format.IsVp9 ? "VP9 · SDR" : "H.264 · SDR",
+            format?.Fps ?? 0, IsLoading ? "Opening" : IsBuffering ? "Buffering" : IsPlaying ? "Playing" : "Paused",
+            Position, Duration, Speed, _source?.SecondsAhead ?? 0, _speed.BitsPerSecond, format?.Bandwidth ?? 0, _smooth.Diagnostics);
     }
 
     public void SetSmoothMotion(bool enabled)
@@ -270,18 +236,14 @@ public sealed class VideoPlaybackService
     private void UpdateSmoothMotion()
     {
         if (!HasVideo) { _smooth.Idle(App.Settings.SmoothMotion); return; }
-        _smooth.Update(App.Settings.SmoothMotion, _direct,
-            Current?.IsLive == true, IsPlaying, IsLoading || IsBuffering, Speed, _sourceFps, App.Settings.SmoothMotionMaxFps);
+        _smooth.Update(App.Settings.SmoothMotion,
+            Current?.IsLive == true, IsPlaying, IsLoading || IsWaiting, Speed, _source?.Quality.Fps ?? 0, App.Settings.SmoothMotionMaxFps);
     }
 
     private void SetSmoothAudioDelay(double seconds)
     {
         _smoothAudioDelay = seconds;
-        if (_direct)
-        {
-            _audio.TimelineControllerPositionOffset = TimeSpan.FromSeconds(_offset - seconds);
-            if (_duration > _offset) _clock.Duration = TimeSpan.FromSeconds(_duration - _offset + seconds);
-        }
+        if (_source is { } source) source.SoundDelay = TimeSpan.FromSeconds(seconds);
     }
 
     /// <summary>Raised for anything the controls draw: the video, loading, playing, quality,
@@ -330,9 +292,13 @@ public sealed class VideoPlaybackService
         }
 
         Current = video;
-        _directFailed = false;
+        _vp9Failed = false;
+        _pinned = false;
+        _lostConnection = false;
         _segments = [];
         _lastTickPosition = 0;
+        _duration = 0;
+        _preparedNext = null;
         _ = LoadSegmentsAsync(video);
         Watch = null;
         Error = null;
@@ -351,14 +317,20 @@ public sealed class VideoPlaybackService
         await OpenAsync(video, startAt ?? App.Library.ProgressOf(video.Id)?.ResumeAt ?? 0, Quality, record: true);
     }
 
-    private async Task OpenAsync(Video video, double startAt, int quality, bool record)
+    private async Task OpenAsync(Video video, double startAt, int quality, bool record, bool play = true)
     {
         var generation = ++_generation;
+        _opening.Cancel();
+        _opening = new CancellationTokenSource();
+        var cancellation = _opening.Token;
+        CloseSource();
+        _forget?.Stop();
         VideoTrace.Write($"---- open {video.Id} start at {startAt:0.00} quality={quality} {Snapshot()}");
         IsLoading = true;
         Error = null;
         _pendingPosition = startAt;
-        _shouldPlay = true;
+        _waitingFor = startAt;
+        _shouldPlay = play;
         Changed?.Invoke();
         try
         {
@@ -366,15 +338,14 @@ public sealed class VideoPlaybackService
             var stream = await EngineHost.Music.VideoStreamAsync(video.Id);
             if (generation != _generation) return;
             _stream = stream;
-            var choices = Qualities;
-            if (quality != 0 && !choices.Any(q => q.Height == quality))
+            var source = await CreateSourceAsync(stream, quality, startAt, cancellation);
+            if (generation != _generation)
             {
-                // A video offering less plays its best below the chosen height.
-                quality = choices.FirstOrDefault(q => q.Height <= quality)?.Height
-                    ?? choices.LastOrDefault()?.Height ?? 0;
+                source.Dispose();
+                return;
             }
 
-            if (!await SetSourceAsync(stream, quality, generation)) return;
+            SetSource(source, startAt);
             if (record) App.Library.RecordWatch(video);
 
             // Up Next, details and comments: the watch page's own answer, fetched once here so
@@ -384,10 +355,9 @@ public sealed class VideoPlaybackService
         catch (Exception error)
         {
             if (generation != _generation) return;
+            VideoTrace.Write($"open failed: {error.Message}");
             IsLoading = false;
-            _shouldPlay = false;
-            Error = $"{Errors.Title(error)}. {Errors.Describe(error)}";
-            Changed?.Invoke();
+            Fail(error);
         }
     }
 
@@ -415,7 +385,7 @@ public sealed class VideoPlaybackService
         if (position < last || position - last > 2) return;
         var segment = _segments.FirstOrDefault(s => last <= s.Start + 0.05 && position >= s.Start && position < s.End - 0.5);
         if (segment is null) return;
-        Seek(segment.End);
+        Seek(segment.End, precise: true);
         _lastTickPosition = segment.End;
         App.Shell?.Note($"Skipped {segment.Label}");
     }
@@ -492,183 +462,96 @@ public sealed class VideoPlaybackService
         }
     }
 
-    /// <summary>
-    /// Puts the chosen quality on: a VP9 rung as two files, picture and sound, or the H.264
-    /// manifest (Auto, a height with no VP9, or a video whose VP9 already failed). False when
-    /// a newer open took over meanwhile.
-    /// </summary>
-    private async Task<bool> SetSourceAsync(VideoStream stream, int quality, int generation)
+    /// <summary>The size to play for a chosen height: a video offering less plays its best below
+    /// it. Auto goes as tall as the screen shows.</summary>
+    private MediaFormat Top(IReadOnlyList<MediaFormat> ladder, int quality)
+    {
+        var lines = quality > 0 ? quality : Math.Max(1080, DisplayRefresh.LinesFor(_element));
+        return ladder.FirstOrDefault(f => f.Lines <= lines) ?? ladder[^1];
+    }
+
+    private async Task<VideoSource> CreateSourceAsync(VideoStream stream, int quality, double startAt, CancellationToken cancellation)
+    {
+        var ladder = Ladder;
+        if (ladder.Count == 0) throw MusicException.Unplayable("This PC can't decode this video.");
+        var top = Top(ladder, quality);
+
+        // Auto begins at a good picture rather than the best one, and either begins lower on a
+        // line already known to be slow.
+        var first = top;
+        if (!_pinned)
+        {
+            if (quality == 0) first = Top(ladder, Math.Min(top.Lines, 1080));
+            first = ConnectionSpeed.Choose([.. ladder.Where(f => f.Lines <= top.Lines)], first, _speed.BitsPerSecond, ahead: 0);
+        }
+
+        var fetcher = new MediaFetcher(MediaFetcher.Shared, stream.UserAgent, _speed, async renewing =>
+        {
+            await EngineHost.Music.VideoStreamFailedAsync(stream.VideoId, renewing);
+            var fresh = await EngineHost.Music.VideoStreamAsync(stream.VideoId, renewing);
+            return [.. fresh.Pictures, fresh.Sound];
+        });
+        var store = StoreFor(stream.VideoId);
+        var length = store.HeadOf(top)?.Duration is { } ticks ? TimeSpan.FromTicks(ticks).TotalSeconds : 0;
+        if (length > 0 && startAt > length - 1) startAt = 0;
+        return await Task.Run(() => VideoSource.OpenAsync(fetcher, store, ladder, first, top, _pinned, stream.Sound,
+            TimeSpan.FromSeconds(Math.Max(0, startAt)), cancellation), cancellation);
+    }
+
+    private void SetSource(VideoSource source, double startAt)
     {
         _smooth.NewSource();
-        var rung = quality == 0 ? null : Qualities.FirstOrDefault(q => q.Height == quality && q.IsDirect);
-        _sourceFps = rung?.Fps ?? 0;
-        VideoTrace.Write($"source quality={quality} direct={rung is not null && stream.AudioUrl is not null} "
-            + $"pending={_pendingPosition:0.00} clock was {_clock.State}@{_clock.Position.TotalSeconds:0.00}");
-        if (rung is not null && stream.AudioUrl is { } audioUrl)
+        _source = source;
+        source.SoundDelay = TimeSpan.FromSeconds(_smoothAudioDelay);
+        source.QualityChanged += () => OnDispatch(() =>
         {
-            _adaptive = null;
-            _direct = true;
-            _videoReady = _audioReady = false;
-            // The players open already at the place: a fresh clock at zero, offset to it.
-            UseClockAt(Math.Max(0, _pendingPosition), run: false);
-            _player.Source = MediaSource.CreateFromUri(new Uri(rung.DirectUrl!));
-            _audio.Source = MediaSource.CreateFromUri(new Uri(audioUrl));
-            WaitForPicture(_pendingPosition);
-            return true;
-        }
-
-        var manifest = quality == 0 ? stream.Manifest : stream.ManifestFor(quality);
-        var source = await CreateSourceAsync(manifest, stream, quality);
-        if (generation != _generation) return false;
-        StopAudio();
-        _adaptive = source;
-        _player.Source = MediaSource.CreateFromAdaptiveMediaSource(source);
-        return true;
-    }
-
-    private void StopAudio()
-    {
-        _direct = false;
-        _clock.Pause();
-        _audio.Source = null;
-        _player.TimelineController = null;
-        _audio.TimelineController = null;
-        _player.TimelineControllerPositionOffset = TimeSpan.Zero;
-        _audio.TimelineControllerPositionOffset = TimeSpan.Zero;
-        _offset = 0;
-    }
-
-    /// <summary>A clock that follows this service's state, the old one's events ignored.</summary>
-    private MediaTimelineController CreateClock()
-    {
-        var clock = new MediaTimelineController();
-        clock.StateChanged += (sender, _) => OnDispatch(() =>
-        {
-            if (ReferenceEquals(sender, _clock)) Changed?.Invoke();
+            if (_source != source) return;
+            VideoTrace.Write($"quality {source.Quality.Lines}p{source.Quality.Fps}, {source.SecondsAhead:0} s ahead, {_speed.BitsPerSecond / 1e6:0.0} Mbps");
+            Changed?.Invoke();
         });
-        clock.Ended += (sender, _) => OnDispatch(() =>
+        source.NeedsReopening += format => OnDispatch(() =>
         {
-            if (ReferenceEquals(sender, _clock) && _direct) OnEnded();
+            if (_source == source && Current is { } video) _ = OpenAsync(video, Position, Quality, record: false);
         });
-        return clock;
+        _player.Source = MediaSource.CreateFromMediaStreamSource(source.Stream);
+        WaitForPicture(_pendingPosition);
+        _openedAt = startAt;
+        if (_shouldPlay) _player.Play();
     }
 
-    /// <summary>
-    /// A fresh clock from zero for a video about to open (or, as a last resort, a seek the
-    /// offset can't make), both players offset to <paramref name="at"/> seconds. Only ever
-    /// before the files open, or as that fallback: swapping clocks under open players puts the
-    /// sound behind the picture (see <see cref="_clock"/>).
-    /// </summary>
-    private void UseClockAt(double at, bool run)
+    private void CloseSource()
     {
-        _clock.Pause();
-        _held = false;
-        _clock = CreateClock();
-        try
-        {
-            _clock.ClockRate = Speed;
-        }
-        catch (Exception)
-        {
-            // An older clock without a rate still keeps the two players together.
-        }
-
-        SetOffset(at);
-        _player.TimelineController = _clock;
-        _audio.TimelineController = _clock;
-        if (run) _clock.Resume();
-        VideoTrace.Write($"new clock at {at:0.00} run={run}");
+        _soughtPaused = null;
+        _waitingFor = null;
+        if (_source is not { } source) return;
+        _source = null;
+        _player.Pause();
+        _player.Source = null;
+        source.Dispose();
     }
 
-    /// <summary>Both players to the clock's time plus <paramref name="offset"/>, and the clock's
-    /// end to where the video ends. False when Windows refuses the offset.</summary>
-    private bool SetOffset(double offset)
+    private SegmentStore StoreFor(string id)
     {
-        try
+        var at = _stores.FindIndex(s => s.Id == id);
+        var entry = at >= 0 ? _stores[at] : (id, new SegmentStore(System.IO.Path.Combine(App.DataDirectory, "video-cache")));
+        if (at >= 0) _stores.RemoveAt(at);
+        foreach (var (_, store) in _stores) store.LeaveMemory();
+        _stores.Insert(0, entry);
+        while (_stores.Count > 3)
         {
-            var span = TimeSpan.FromSeconds(offset);
-            _player.TimelineControllerPositionOffset = span;
-            _audio.TimelineControllerPositionOffset = TimeSpan.FromSeconds(offset - _smoothAudioDelay);
-            _offset = offset;
-        }
-        catch (Exception error)
-        {
-            VideoTrace.Write($"offset {offset:0.00} refused: 0x{error.HResult:X8} {error.Message}");
-            return false;
+            _stores[^1].Store.Dispose();
+            _stores.RemoveAt(_stores.Count - 1);
         }
 
-        try
-        {
-            if (_duration > offset) _clock.Duration = TimeSpan.FromSeconds(_duration - offset + _smoothAudioDelay);
-        }
-        catch (Exception)
-        {
-            // Without an end the players' own end still finishes the video.
-        }
-
-        return true;
-    }
-
-    /// <summary>A seek with the clock left alone: the offset makes up the difference.</summary>
-    private void SeekDirect(double position)
-    {
-        var offset = position - _clock.Position.TotalSeconds;
-        VideoTrace.Write($"seek by offset to {position:0.00} (offset {offset:0.00})");
-        if (!SetOffset(offset)) UseClockAt(position, run: _shouldPlay);
-    }
-
-    private async Task<AdaptiveMediaSource> CreateSourceAsync(string manifest, VideoStream stream, int quality)
-    {
-        var memory = new InMemoryRandomAccessStream();
-        using (var writer = new DataWriter(memory.GetOutputStreamAt(0)))
-        {
-            writer.WriteBytes(Encoding.UTF8.GetBytes(manifest));
-            await writer.StoreAsync();
-            await writer.FlushAsync();
-            writer.DetachStream();
-        }
-
-        memory.Seek(0);
-        _manifestStream = memory;
-        var creation = await AdaptiveMediaSource.CreateFromStreamAsync(
-            memory, new Uri("https://koda.invalid/video.mpd"), "application/dash+xml");
-        if (creation.Status != AdaptiveMediaSourceCreationStatus.Success || creation.MediaSource is null)
-        {
-            throw new InvalidOperationException(creation.Status.ToString());
-        }
-
-        var source = creation.MediaSource;
-        // Auto should start at a watchable picture rather than the bottom rung, then follow
-        // the connection from there.
-        if (quality == 0)
-        {
-            var initial = stream.Qualities.FirstOrDefault(q => q.Height <= 1080) ?? stream.Qualities.FirstOrDefault();
-            if (initial is not null) source.InitialBitrate = (uint)Math.Max(1, initial.Bandwidth);
-        }
-
-        source.DownloadFailed += (_, _) => _lastDownloadFailure = DateTimeOffset.UtcNow;
-        return source;
+        return entry.Item2;
     }
 
     // MARK: Player events
 
     private void OnOpened()
     {
-        VideoTrace.Write($"picture opened pending={_pendingPosition:0.00} {Snapshot()}");
-        if (_direct)
-        {
-            _videoReady = true;
-            FinishDirectOpen();
-            return;
-        }
-
-        var at = _pendingPosition > 0.5 ? _pendingPosition : 0;
-        if (at > 0)
-        {
-            _player.PlaybackSession.Position = TimeSpan.FromSeconds(at);
-        }
-
-        _pendingPosition = 0;
+        VideoTrace.Write($"opened pending={_pendingPosition:0.00} {Snapshot()}");
+        if (_source is null) return;
         _duration = _player.PlaybackSession.NaturalDuration.TotalSeconds;
         IsLoading = false;
         try
@@ -680,114 +563,51 @@ public sealed class VideoPlaybackService
             // A source that refuses a rate still plays at 1x.
         }
 
-        if (_shouldPlay)
-        {
-            PlayCore();
-            WaitForPicture(at);
-        }
-
+        // Opened paused, the player still reads zero: put it where the video is.
+        // The same goes for a seek made while it was opening.
+        if (!_shouldPlay || Math.Abs(_pendingPosition - _openedAt) > 0.5) Seek(_pendingPosition, precise: true);
         Changed?.Invoke();
     }
 
-    private void OnAudioOpened()
-    {
-        VideoTrace.Write($"sound opened {Snapshot()}");
-        if (!_direct) return;
-        _audioReady = true;
-        FinishDirectOpen();
-    }
-
-    /// <summary>
-    /// Picture and sound both open, already at the place (the clock was set up for it when the
-    /// sources went on): the clock learns where the video ends, and starts.
-    /// </summary>
-    private void FinishDirectOpen()
-    {
-        if (!_videoReady || !_audioReady) return;
-        _videoReady = _audioReady = false;
-        _duration = _player.PlaybackSession.NaturalDuration.TotalSeconds;
-
-        var at = Math.Max(0, _pendingPosition);
-        VideoTrace.Write($"both open, start at {at:0.00} {Snapshot()}");
-        _pendingPosition = 0;
-        IsLoading = false;
-
-        // The clock opened with the players, at zero, offset to the place. It is not swapped
-        // now: a seek made while it opened moves the offset, and the end is set now that the
-        // length is known.
-        SetOffset(at);
-        if (_shouldPlay)
-        {
-            _clock.Resume();
-            WaitForPicture(at);
-        }
-
-        Changed?.Invoke();
-    }
-
-    // MARK: Two players, one clock
-
-    /// <summary>Play: the shared clock when picture and sound are separate files.</summary>
     private void PlayCore()
     {
         VideoTrace.Write($"play {Snapshot()}");
-        _held = false;
-        if (_direct) _clock.Resume();
-        else _player.Play();
+        if (_duration > 0 && Position >= _duration - 0.3) Seek(0);
+        else
+        {
+            if (_soughtPaused is { } place)
+            {
+                _soughtPaused = null;
+                WaitForPicture(place);
+            }
+
+            _player.Play();
+        }
     }
 
     private void PauseCore()
     {
         VideoTrace.Write($"pause {Snapshot()}");
-        _held = false;
-        if (_direct) _clock.Pause();
-        else _player.Pause();
-    }
-
-    /// <summary>
-    /// The clock does not wait for a player that runs out of data, so it is held while either
-    /// buffers and let go when both have caught up (or after three seconds, when Windows' own
-    /// catching up does better than waiting longer).
-    /// </summary>
-    private void HoldClock()
-    {
-        if (!_direct || IsLoading || !_shouldPlay || _player.Source is null || _audio.Source is null) return;
-        var buffering = Waiting(_player) || Waiting(_audio);
-        if (!_held && buffering && _clock.State == MediaTimelineControllerState.Running)
-        {
-            _clock.Pause();
-            _held = true;
-            _heldSince = DateTimeOffset.UtcNow;
-            VideoTrace.Write($"clock held {Snapshot()}");
-        }
-        else if (_held && (!buffering || DateTimeOffset.UtcNow - _heldSince > TimeSpan.FromSeconds(3)))
-        {
-            _held = false;
-            _clock.Resume();
-            VideoTrace.Write($"clock let go {Snapshot()}");
-        }
+        if (!IsLoading) _soughtPaused = _waitingFor; // paused before a seek was there
+        _player.Pause();
     }
 
     // MARK: Loading state
 
-    /// <summary>One line of state for the trace: the picture, the sound, the clock.</summary>
-    private string Snapshot()
-    {
-        static string Of(MediaPlayer player) =>
-            $"{player.PlaybackSession.PlaybackState}@{player.PlaybackSession.Position.TotalSeconds:0.00}";
-        return $"direct={_direct} should={_shouldPlay} wait={_waitingFor?.ToString("0.00") ?? "-"} "
-            + $"video={Of(_player)} audio={(_direct ? Of(_audio) : "-")} "
-            + $"clock={(_direct ? $"{_clock.State}@{_clock.Position.TotalSeconds:0.00}+{_offset:0.00}" : "-")} "
-            + $"music={PlaybackService.Instance.IsPlaying}";
-    }
+    /// <summary>One line of state for the trace.</summary>
+    private string Snapshot() =>
+        $"should={_shouldPlay} wait={_waitingFor?.ToString("0.00") ?? "-"} paused at={_soughtPaused?.ToString("0.00") ?? "-"} "
+        + $"video={_player.PlaybackSession.PlaybackState}@{_player.PlaybackSession.Position.TotalSeconds:0.00} "
+        + $"music={PlaybackService.Instance.IsPlaying}";
 
-    /// <summary>A start, seek or quality change shows as loading from the moment it is asked for
-    /// until the picture is moving from that place, whatever the players report meanwhile.</summary>
+    /// <summary>A start or seek counts as waiting from the moment it is asked for until the
+    /// picture is moving from that place, whatever the player reports meanwhile.</summary>
     private void WaitForPicture(double at)
     {
         VideoTrace.Write($"wait for picture at {at:0.00} {Snapshot()}");
         _waitingFor = at;
-        _waitingSince = DateTimeOffset.UtcNow;
+        _nudges = 0;
+        _waitingSince = _idleSince = DateTimeOffset.UtcNow;
         Changed?.Invoke();
     }
 
@@ -796,39 +616,40 @@ public sealed class VideoPlaybackService
     private void CheckPicture()
     {
         if (!HasVideo) return;
-        HoldClock();
-        if (DateTimeOffset.UtcNow - _waitingSince < TimeSpan.FromSeconds(12) || _waitingFor is not null)
-        {
-            VideoTrace.Write($"tick {Snapshot()}");
-        }
+        if (!IsWaiting || _source is not { IsWaiting: false }) _idleSince = DateTimeOffset.UtcNow;
 
         if (_waitingFor is { } at)
         {
             var session = _player.PlaybackSession;
             var position = session.Position.TotalSeconds;
-            var moving = session.PlaybackState == MediaPlaybackState.Playing && position >= at + 0.15 && position < at + 30;
-            // Past half a minute the stall recovery has had its turn; the spinner does not stay forever.
-            var given = DateTimeOffset.UtcNow - _waitingSince > TimeSpan.FromSeconds(30);
-            if (moving || given || !_shouldPlay || Error is not null)
+            var moving = session.PlaybackState == MediaPlaybackState.Playing && position >= at + 0.05 && position < at + 30;
+            if (moving || (!_shouldPlay && !IsLoading) || Error is not null)
             {
-                VideoTrace.Write($"wait over: moving={moving} given={given} should={_shouldPlay} error={Error is not null} "
+                VideoTrace.Write($"wait over: moving={moving} should={_shouldPlay} error={Error is not null} "
                     + $"after {(DateTimeOffset.UtcNow - _waitingSince).TotalSeconds:0.00}s");
                 _waitingFor = null;
             }
+            else if (_nudges < 3 && !IsLoading && DateTimeOffset.UtcNow - _idleSince > TimeSpan.FromSeconds(
+                    (session.PlaybackState == MediaPlaybackState.Paused ? 0.6 : 2.5) * (_nudges + 1)))
+            {
+                // Now and then Windows drops a play or a place given just after a paused seek.
+                _nudges++;
+                VideoTrace.Write($"nudge {_nudges} {Snapshot()}");
+                _player.Play();
+                session.Position = TimeSpan.FromSeconds(at);
+            }
         }
 
-        var buffering = IsBuffering;
-        if (buffering && _bufferingSince == DateTimeOffset.MaxValue) _bufferingSince = DateTimeOffset.UtcNow;
-        if (!buffering) _bufferingSince = DateTimeOffset.MaxValue;
+        var waiting = IsWaiting;
+        if (waiting && _bufferingSince == DateTimeOffset.MaxValue) _bufferingSince = DateTimeOffset.UtcNow;
+        if (!waiting) _bufferingSince = DateTimeOffset.MaxValue;
+        var buffering = waiting && DateTimeOffset.UtcNow - _bufferingSince > TimeSpan.FromMilliseconds(400);
         if (buffering != _wasBuffering)
         {
             _wasBuffering = buffering;
             Changed?.Invoke();
         }
     }
-
-    private static bool Waiting(MediaPlayer player) =>
-        player.PlaybackSession.PlaybackState is MediaPlaybackState.Buffering or MediaPlaybackState.Opening;
 
     private void OnStateChanged()
     {
@@ -839,8 +660,8 @@ public sealed class VideoPlaybackService
 
     private void OnEnded()
     {
+        if (_source is null || (_waitingFor is { } at && at < _duration - 1)) return; // a seek away from the end got in first
         _shouldPlay = false;
-        if (_direct) _clock.Pause();
         UpdateSmoothMotion();
         SaveProgress(force: true);
         Ended?.Invoke();
@@ -850,50 +671,64 @@ public sealed class VideoPlaybackService
 
     private void OnFailed(MediaPlayerFailedEventArgs args)
     {
-        if (_recovering || Current is null)
+        if (_source is null) return;
+        _ = RecoverAsync(_source.Failure, stalled: false, $"{args.Error} 0x{args.ExtendedErrorCode?.HResult ?? 0:X8} {args.ErrorMessage}");
+    }
+
+    /// <summary>Opens the video again where it was. <paramref name="cause"/> is what the download
+    /// met; null means the bytes were fine and the picture wasn't.</summary>
+    private async Task RecoverAsync(Exception? cause, bool stalled, string detail)
+    {
+        if (_recovering || Current is not { } video) return;
+        VideoTrace.Write($"recover {_recoverAttempts}: {cause?.Message ?? "decoder"} {detail} {Snapshot()}");
+        var position = Position;
+        var play = _shouldPlay;
+        _lastTrouble = DateTimeOffset.UtcNow;
+        if (++_recoverAttempts > 2)
         {
-            IsLoading = false;
-            Error = "This video stopped playing. Try again.";
-            Changed?.Invoke();
+            CloseSource();
+            _pendingPosition = position;
+            Fail(cause ?? new InvalidOperationException("This video stopped playing. Try again."));
             return;
         }
 
-        _ = RecoverAsync(args.ErrorMessage);
-    }
-
-    private async Task RecoverAsync(string reason)
-    {
-        if (_recovering || Current is not { } video) return;
         _recovering = true;
-        _recoverAttempts++;
-        var position = Position;
         try
         {
-            if (_direct)
-            {
-                // The VP9 file failed or stalled: the same height in H.264 is the safe way on.
-                _directFailed = true;
-                StopAudio();
-                await OpenAsync(video, position, Quality, record: false);
-                return;
-            }
-
-            // googlevideo URLs expire; a refused stream is resolved again, then the same place
-            // is put back.
-            await EngineHost.Music.VideoStreamFailedAsync(video.Id);
-            _stream = null;
-            await OpenAsync(video, position, Quality, record: false);
+            // H.264 often stops at 1080p, so one stall alone doesn't cost the video its VP9.
+            if (cause is null && _source?.Quality.IsVp9 == true && (!stalled || _recoverAttempts > 1)) _vp9Failed = true;
+            else if (cause is MediaRefusedException) await EngineHost.Music.VideoStreamFailedAsync(video.Id);
+            if (Current?.Id != video.Id) return;
+            await OpenAsync(video, position, Quality, record: false, play);
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            Error = "This video stopped playing. Try again.";
-            IsLoading = false;
-            Changed?.Invoke();
+            if (Current?.Id == video.Id) Fail(error);
         }
         finally
         {
             _recovering = false;
         }
+    }
+
+    /// <summary>The video stops with its message, and keeps its place for Try again.</summary>
+    private void Fail(Exception error)
+    {
+        _lostConnection = error is System.IO.IOException and not MediaRefusedException or HttpRequestException
+            or MusicException { Kind: MusicException.Reason.Network };
+        if (_lostConnection) error = MusicException.Network();
+        IsLoading = false;
+        _shouldPlay = false;
+        Error = $"{Errors.Title(error)}. {Errors.Describe(error)}";
+        Changed?.Invoke();
+    }
+
+    private void OnNetworkChanged()
+    {
+        if (!_lostConnection || !HasVideo || Error is null) return;
+        if (!Network.IsOnline) return;
+        VideoTrace.Write("connection back");
+        _ = RetryAsync();
     }
 
     // MARK: Transport
@@ -920,36 +755,37 @@ public sealed class VideoPlaybackService
         Changed?.Invoke();
     }
 
-    public void Seek(double seconds)
+    /// <summary>
+    /// Goes to a place. A long jump lands on the keyframe nearest it, whose picture is there at
+    /// once; a short one, or a <paramref name="precise"/> one (a chapter, the end of a skipped
+    /// part), lands exactly.
+    /// </summary>
+    public void Seek(double seconds, bool precise = false)
     {
         if (!HasVideo) return;
         _smooth.Reset();
         var duration = Duration;
-        var position = Math.Clamp(seconds, 0, duration > 0 ? duration : seconds);
+        var position = Math.Max(0, duration > 0 ? Math.Min(seconds, duration) : seconds);
         VideoTrace.Write($"seek to {position:0.00} loading={IsLoading} {Snapshot()}");
         if (IsLoading)
         {
             // Not open yet: the place is taken when it is.
             _pendingPosition = position;
+            _waitingFor = position;
             return;
         }
 
-        if (_direct)
-        {
-            // The clock is never moved or swapped here (see _clock).
-            SeekDirect(position);
-        }
-        else
-        {
-            _player.PlaybackSession.Position = TimeSpan.FromSeconds(position);
-        }
-
-        if (_shouldPlay) WaitForPicture(position);
+        if (_source is not { } source) return;
+        if (!precise && Math.Abs(position - Position) > 15) position = source.NearestKeyframe(position);
+        WaitForPicture(position);
+        _soughtPaused = _shouldPlay ? null : position;
+        if (_shouldPlay) _player.Play();
+        _player.PlaybackSession.Position = TimeSpan.FromSeconds(position);
         _lastSavedPosition = -1;
         Tick?.Invoke();
     }
 
-    public void Skip(double seconds) => Seek(Position + seconds);
+    public void Skip(double seconds) => Seek(Position + seconds, precise: true);
 
     public async Task NextAsync()
     {
@@ -973,29 +809,17 @@ public sealed class VideoPlaybackService
             // Ignored: the next source picks the rate up.
         }
 
-        if (_direct)
-        {
-            try
-            {
-                _clock.ClockRate = Speed;
-            }
-            catch (Exception)
-            {
-                // Ignored: the clock keeps its rate.
-            }
-        }
-
         Changed?.Invoke();
     }
 
-    public void SetVolume(double percent) => _player.Volume = _audio.Volume = Math.Clamp(percent / 100, 0, 1);
+    public void SetVolume(double percent) => _player.Volume = Math.Clamp(percent / 100, 0, 1);
 
     public bool IsMuted
     {
         get => _player.IsMuted;
         set
         {
-            _player.IsMuted = _audio.IsMuted = value;
+            _player.IsMuted = value;
             Changed?.Invoke();
         }
     }
@@ -1004,34 +828,23 @@ public sealed class VideoPlaybackService
     public async Task RetryAsync()
     {
         if (Current is not { } video) return;
-        await EngineHost.Music.VideoStreamFailedAsync(video.Id);
-        _stream = null;
+
+        // A lost connection says nothing against the links or the session.
+        if (!_lostConnection) await EngineHost.Music.VideoStreamFailedAsync(video.Id);
+        _lostConnection = false;
         _recoverAttempts = 0;
-        await OpenAsync(video, Position, Quality, record: false);
+        await OpenAsync(video, _source is null ? _pendingPosition : Position, Quality, record: false);
     }
 
-    public async Task SetQualityAsync(int height)
+    /// <summary>The menu's choice. It takes over inside the playing video, a few seconds on.</summary>
+    public void SetQuality(int height)
     {
-        if (Current is not { } video || _stream is null) return;
-        if (height != 0 && !Qualities.Any(q => q.Height == height)) return;
-        var resume = Position;
-        var wasPlaying = _shouldPlay || IsPlaying;
+        var ladder = Ladder;
+        if (Current is null || ladder.Count == 0 || (height != 0 && !ladder.Any(f => f.Lines == height))) return;
         Quality = height;
-        var generation = ++_generation;
-        IsLoading = true;
+        _pinned = height != 0;
+        _source?.Use(Top(ladder, height), _pinned);
         Changed?.Invoke();
-        try
-        {
-            _pendingPosition = resume;
-            _shouldPlay = wasPlaying;
-            await SetSourceAsync(_stream, height, generation);
-        }
-        catch (Exception)
-        {
-            IsLoading = false;
-            Error = "That quality didn't start. Try another.";
-            Changed?.Invoke();
-        }
     }
 
     // MARK: Captions
@@ -1251,13 +1064,24 @@ public sealed class VideoPlaybackService
         tick.Start();
         _tick = tick;
 
-        // A VP9 picture and its sound are checked for buffering four times a second; idle otherwise.
+        // The loading state is checked four times a second; idle without a video.
         var sync = _dispatch.CreateTimer();
         sync.Interval = TimeSpan.FromMilliseconds(250);
         sync.IsRepeating = true;
         sync.Tick += (_, _) => CheckPicture();
         _sync = sync;
         sync.Start();
+
+        var forget = _dispatch.CreateTimer();
+        forget.Interval = TimeSpan.FromMinutes(5);
+        forget.IsRepeating = false;
+        forget.Tick += (_, _) =>
+        {
+            if (HasVideo) return;
+            foreach (var (_, store) in _stores) store.Dispose();
+            _stores.Clear();
+        };
+        _forget = forget;
 
         var autoplay = _dispatch.CreateTimer();
         autoplay.Interval = TimeSpan.FromSeconds(1);
@@ -1304,12 +1128,43 @@ public sealed class VideoPlaybackService
         }
 
         SaveProgress();
-        if (IsBuffering && _bufferingSince != DateTimeOffset.MaxValue
-            && (DateTimeOffset.UtcNow - _bufferingSince).TotalSeconds > 12
-            && !_recovering && _recoverAttempts < 2 && _player.Source is not null)
+        PrepareNext();
+
+        // The bytes are there and the picture still isn't: the decoder is stuck. (A slow or lost
+        // connection is VideoSource's to wait out.)
+        if (IsWaiting && _source is not null && DateTimeOffset.UtcNow - _idleSince > TimeSpan.FromSeconds(12))
         {
-            _bufferingSince = DateTimeOffset.MaxValue;
-            _ = RecoverAsync("stalled");
+            _idleSince = DateTimeOffset.UtcNow;
+            _ = RecoverAsync(null, stalled: true, "stalled");
+        }
+
+        // Playing well again: trouble later on starts its tries afresh.
+        if (_recoverAttempts > 0 && !IsWaiting && IsPlaying && DateTimeOffset.UtcNow - _lastTrouble > TimeSpan.FromSeconds(30))
+            _recoverAttempts = 0;
+    }
+
+    /// <summary>Near the end, Up Next's links are fetched, so it starts without the wait.</summary>
+    private void PrepareNext()
+    {
+        if (!App.Settings.AutoplaysVideos || Watch?.Next is not { } next || _preparedNext == next.Id
+            || _duration <= 0 || _duration - Position > 30)
+        {
+            return;
+        }
+
+        _preparedNext = next.Id;
+        _ = PrepareAsync(next.Id);
+
+        static async Task PrepareAsync(string id)
+        {
+            try
+            {
+                await EngineHost.Music.VideoStreamAsync(id);
+            }
+            catch (Exception)
+            {
+                // It is asked for again, and answered for, when it plays.
+            }
         }
     }
 
@@ -1332,6 +1187,9 @@ public sealed class VideoPlaybackService
     {
         Flush();
         _smooth.Attach(null);
+        CloseSource();
+        foreach (var (_, store) in _stores) store.Dispose();
+        _stores.Clear();
     }
 
     /// <summary>Stops and clears the video, for closing it from the bar.</summary>
@@ -1340,9 +1198,11 @@ public sealed class VideoPlaybackService
         _smooth.NewSource();
         _generation++;
         SaveProgress(force: true);
-        _player.Pause();
-        StopAudio();
-        _player.Source = null;
+        _opening.Cancel();
+        CloseSource();
+        foreach (var (_, store) in _stores) store.LeaveMemory();
+        _forget?.Start();
+        _lostConnection = false;
         Current = null;
         Watch = null;
         Error = null;

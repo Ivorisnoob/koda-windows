@@ -232,7 +232,8 @@ public sealed class PlaybackService
     /// sound reloads the song where it was, rather than leaving it spinning for ever.</summary>
     private void WatchForStall(bool sounding)
     {
-        if (!_wantsToPlay || !_loaded || _recovering || sounding || CurrentSong is null)
+        // Offline is not a broken stream: the loader carries on by itself when the line is back.
+        if (!_wantsToPlay || !_loaded || _recovering || sounding || CurrentSong is null || !Interop.Network.IsOnline)
         {
             _stalledSince = null;
             return;
@@ -868,6 +869,7 @@ public sealed class PlaybackService
     /// end: under repeat one that is the same song again, from its start.</summary>
     private async Task PrepareNextAsync()
     {
+        WarmUpcoming();
         if (!_loaded || _queue.Current is not { } current || !_player.IsNearEnd)
         {
             return;
@@ -908,6 +910,46 @@ public sealed class PlaybackService
         }
 
         _player.Preload(stream, next.Song, next.Id);
+    }
+
+    private CancellationTokenSource _warming = new();
+    private string _warmed = "";
+
+    /// <summary>Has the next three songs ready to start: their links, and on a connection that isn't
+    /// paid for by the byte their first half minute, so a skip sounds at once.</summary>
+    private void WarmUpcoming()
+    {
+        if (!_loaded) return;
+        Song[] songs = [.. _queue.Upcoming.Take(3).Select(i => i.Song).DistinctBy(s => s.Id).Where(s => s.Id != CurrentSong?.Id)];
+        var key = string.Join(' ', songs.Select(s => s.Id));
+        if (key == _warmed) return;
+        _warmed = key;
+        _warming.Cancel();
+        _warming = new CancellationTokenSource();
+        _ = WarmAsync(songs, _warming.Token);
+
+        static async Task WarmAsync(Song[] songs, CancellationToken cancellation)
+        {
+            try
+            {
+                // The song just started has the line to itself first, and skipping through a
+                // queue asks for nothing.
+                await Task.Delay(TimeSpan.FromSeconds(3), cancellation);
+                foreach (var song in songs)
+                {
+                    if (App.AudioStore.CompleteStream(song.Id) is not null) continue;
+                    if (EngineHost.Music.Gate.IsHeld) return;
+                    var stream = await EngineHost.Music.StreamAsync(song.Id, cancellation);
+                    if (Interop.Network.IsMetered || Koda.Core.Playback.SongWarmer.IsWarm(App.AudioStore, song.Id)) continue;
+                    await Task.Run(() => Koda.Core.Playback.SongWarmer.WarmAsync(stream, song, App.AudioStore,
+                        Koda.Core.Video.Streaming.MediaFetcher.Shared, cancellation), cancellation);
+                }
+            }
+            catch (Exception)
+            {
+                // Only a head start: the song is fetched, and answered for, when it plays.
+            }
+        }
     }
 
     /// <summary>Playback ran into the crossfade's moment: the song waiting on standby fades in over

@@ -272,10 +272,12 @@ public sealed class CachingLoader : IDisposable
         }
     }
 
-    /// <summary>How long a request may go without a byte before it counts as failed: the
-    /// Swift session's default <c>timeoutIntervalForRequest</c>, which is an idle timeout,
-    /// not a cap on the whole transfer.</summary>
-    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+    /// <summary>How long a request may go without a byte before it is asked again. Short of the
+    /// player's own stall watch, so a silent connection is replaced before the song is.</summary>
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(8);
+
+    /// <summary>Asking again can't help: the link was refused, or the file can't be written.</summary>
+    private sealed class StoppedException(string message, Exception? inner = null) : IOException(message, inner);
 
     /// <summary>Called with the pump held. Replaces any running request, as the Swift
     /// <c>task?.cancel(); start(gap)</c> does: one request at a time, never two.</summary>
@@ -289,22 +291,58 @@ public sealed class CachingLoader : IDisposable
         _taskCts = new CancellationTokenSource(IdleTimeout);
         var token = _taskToken;
         var cts = _taskCts;
-        _ = Task.Run(async () =>
+        _ = Task.Run(() => RunAsync(lower, upper, token, cts));
+    }
+
+    /// <summary>Fetches the range, carrying on from the byte it reached whenever the connection
+    /// drops, for as long as somebody still wants it: the player keeps playing what it has.</summary>
+    private async Task RunAsync(long lower, long upper, object token, CancellationTokenSource cts)
+    {
+        try
         {
-            try
+            for (var failures = 0; ;)
             {
-                await FetchAsync(lower, upper, token, cts).ConfigureAwait(false);
+                try
+                {
+                    await FetchAsync(lower, upper, token, cts).ConfigureAwait(false);
+                    await EndTaskAsync(token, null).ConfigureAwait(false);
+                    return;
+                }
+                catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException
+                    && error is not StoppedException)
+                {
+                    // A drop: asked again below.
+                }
+
+                await Task.Delay(failures == 0 ? 50 : 1000).ConfigureAwait(false);
+                await _pump.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (_taskToken != token) return;
+                    failures = _taskOffset > lower ? 0 : failures + 1;
+                    (lower, upper) = (_taskOffset, _taskEnd);
+                    var spent = cts;
+                    _taskCts = cts = new CancellationTokenSource(IdleTimeout);
+                    spent.Dispose();
+                }
+                finally
+                {
+                    _pump.Release();
+                }
+
+                if (lower < upper) continue;
                 await EndTaskAsync(token, null).ConfigureAwait(false);
+                return;
             }
-            catch (Exception error)
-            {
-                await EndTaskAsync(token, error).ConfigureAwait(false);
-            }
-            finally
-            {
-                cts.Dispose();
-            }
-        });
+        }
+        catch (Exception error)
+        {
+            await EndTaskAsync(token, error).ConfigureAwait(false);
+        }
+        finally
+        {
+            cts.Dispose();
+        }
     }
 
     /// <summary>One ranged request, the file's bytes written through as they arrive.
@@ -319,11 +357,12 @@ public sealed class CachingLoader : IDisposable
         using var response = await _http.SendAsync(
             request, HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
 
+        if ((int)response.StatusCode >= 500) throw new HttpRequestException($"googlevideo is busy ({(int)response.StatusCode})");
         if (!await AcceptAsync(token, response.StatusCode).ConfigureAwait(false))
         {
             // googlevideo refused the URL; the player fails the item and reloads it. Checked
             // before any body, so a refusal with no body cannot loop either.
-            throw new IOException($"googlevideo refused the ranged request ({(int)response.StatusCode})");
+            throw new StoppedException($"googlevideo refused the ranged request ({(int)response.StatusCode})");
         }
 
         await using var body = await response.Content
@@ -389,7 +428,7 @@ public sealed class CachingLoader : IDisposable
             }
             catch (Exception error)
             {
-                throw new IOException("the audio store refused the write", error);
+                throw new StoppedException("the audio store refused the write", error);
             }
 
             _taskOffset += count;

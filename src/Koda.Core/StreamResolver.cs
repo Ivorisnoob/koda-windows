@@ -207,11 +207,11 @@ public sealed class StreamResolver : IDisposable
             : (DateTimeOffset?)null;
         var userAgent = _clients.VisionOs.UserAgent;
 
-        // Live has no indexed formats to describe, only the HLS master Windows refuses.
+        // Live has no indexed files to read, only the HLS master Windows refuses.
         if (root["videoDetails"]["isLive"].Bool == true)
             throw MusicException.Unplayable("Live videos are not supported yet");
 
-        if (DashManifest.Build(root) is not { } dash) throw MusicException.Unplayable("No playable stream");
+        var stream = VideoStream.From(root, videoId, userAgent, expiresAt) ?? throw MusicException.Unplayable("No playable stream");
 
         // A new token is vetted on the audio, as a song's is: refused, it would play a few
         // seconds of picture and then stall.
@@ -223,8 +223,7 @@ public sealed class StreamResolver : IDisposable
             if (lastByte == false) return null;
             if (lastByte == true) _identity.MarkVetted(token);
         }
-        return new VideoStream(videoId, dash.Manifest, dash.Qualities, userAgent, expiresAt,
-            DashManifest.DirectRungs(root), DashManifest.AudioUrl(root));
+        return stream;
     }
 
     /// <summary>Forget a stream googlevideo refused mid-play, so the next resolve starts fresh.</summary>

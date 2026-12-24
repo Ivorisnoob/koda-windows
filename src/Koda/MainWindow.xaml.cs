@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -145,7 +145,7 @@ public sealed partial class MainWindow : Window
         Video.StartTimers();
         Video.Changed += () => dispatch.TryEnqueue(UpdateVideoBar);
         Video.Tick += () => dispatch.TryEnqueue(UpdateVideoBarTime);
-        Scrubbing.Attach(VideoScrubber, on => _videoScrubbing = on, Video.Seek, () => Video.HasVideo);
+        Scrubbing.Attach(VideoScrubber, on => _videoScrubbing = on, place => Video.Seek(place), () => Video.HasVideo);
         App.Account.Changed += () => dispatch.TryEnqueue(UpdateVideoSidebar);
         App.Settings.Changed += _ => dispatch.TryEnqueue(UpdateVideoSidebar);
         UpdateVideoSidebar();
