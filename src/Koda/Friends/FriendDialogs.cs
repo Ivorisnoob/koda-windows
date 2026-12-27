@@ -351,10 +351,11 @@ internal static class FriendDialogs
     /// <summary>The code to show and the link to send: one good for one friend, made when it is first looked at and kept until it is used.</summary>
     private static FrameworkElement OwnCode(CloudFriends friends)
     {
-        var code = new Image { Width = 180, Height = 180 };
+        // The code brings its own white edge, so it takes the whole square.
+        var code = new Image { Width = 196, Height = 196 };
         var ring = new ProgressRing { Width = 28, Height = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var square = new Grid { Width = 196, Height = 196 };
-        square.Children.Add(new Border { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White), CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Child = code });
+        square.Children.Add(new Border { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White), CornerRadius = new CornerRadius(8), Child = code });
         square.Children.Add(ring);
         AutomationProperties.SetName(code, "Your code to become friends, for another device's camera");
         var name = friends.State.Me.Name;
