@@ -157,6 +157,9 @@ internal static partial class CloudHost
         await session.DisposeAsync();
         if (_session == session) _session = null;
         Changed?.Invoke();
+        // Their friends and their room are not the next profile's.
+        FriendsChanged?.Invoke();
+        RoomChanged?.Invoke();
     }
 
     internal static void ProfileSwitched()

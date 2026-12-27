@@ -151,6 +151,12 @@ while nothing is loaded on this PC. Keep Offline Everywhere marks your playlists
 saved playlists and fetches tracks locally on an unmetered network; the button shows when an item is
 kept. Send to Device plays by default (Open There is the other choice) and uses the live connection
 or the encrypted inbox for an offline device.
+
+Friends come with the account when the server has them: adding by link, code or @name, what friends
+play, sending items, rooms to listen or watch together, shared playlists and blends. The Rust client
+holds all of that protocol too; `Koda.Core/Cloud/Friends` reads its state and keeps a room in step,
+and `src/Koda/Friends` draws it. `koda-cloud://invite` links open Koda.
+
 Hardware camera, Windows playback and Windows-to-phone device testing are still outstanding. Do not use
 this preview as the only device on an account or as the only copy of any Cloud data.
 
@@ -176,6 +182,9 @@ DLL; it does not drive the WinUI, audio devices, or a phone.
 | Offline | Mark an own playlist, saved playlist and saved album from either side. Confirm Windows waits on a metered connection, downloads on unmetered, and retains manual and overlapping downloads when a mark is removed. |
 | Live and handoff | Test play/pause, seek, skip and volume in both directions, including a brief reconnect. Play Here must carry position, queue, repeat and shuffle; the source pauses only after acknowledgement, and history and Last.fm count one play. On a failed transfer the source should keep playing. |
 | Send to Device | Play and open a song and a collection with both devices online. Repeat offline; check once-only delivery, an old Play request opens instead, and valid late messages don’t start unexpectedly. |
+| Friends | Become friends by link, by code and by @name, from both sides; decline one. Turn on Show what I play for one friend and check only they see it, then hide from everyone. Send a song and a video with a note. Compare safety codes. Remove and block, and check it ends on both. |
+| Rooms | Host on Windows with a phone in the room, then the other way round, with songs and with a video. Play, pause, seek, skip and queue from both with Everyone can control on, then off. Check the two sound together, also after a dropped connection. Hand over the host, leave, and end the room. |
+| Shared playlists and blends | Add, move and remove on both at once and check nothing is lost. Leave one, delete another. Make a blend and end it. |
 | Recovery and removal | On the disposable account only, recover with the 24 words, replace them, remove a device, confirm it can’t sign back in, and exercise restoring state onto a new device. |
 
 ## Building from source

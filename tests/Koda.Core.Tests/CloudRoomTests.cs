@@ -218,6 +218,24 @@ public sealed class CloudRoomTests
     }
 
     [Fact]
+    public async Task Trying_again_loads_what_failed_though_the_player_still_stands_on_it()
+    {
+        await Follow();
+        _songs.HasFailed = true;
+        await Step();
+        Assert.Equal("a", _room.Unplayable);
+        _room.Rejoin();
+        Assert.Null(_room.Unplayable);
+        // Asked as a device with nothing on it: what it stands on has failed.
+        await Step(Do("load", "a", position: 12_000));
+        Assert.Null(_link.Asked!["item_id"]);
+        Assert.Equal(["load a@12 playing then "], _songs.Took());
+        _songs.HasFailed = false;
+        await Step();
+        Assert.Null(_room.Unplayable);
+    }
+
+    [Fact]
     public async Task Buttons_go_to_the_room_when_the_host_lets_them()
     {
         await Follow("bc");

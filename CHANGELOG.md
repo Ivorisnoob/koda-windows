@@ -4,6 +4,24 @@ What changed in each release of Koda for Windows, newest first.
 
 ## Unreleased
 
+- **Friends.** Add someone with a link, a code to scan or their @name, and see what they're
+  playing when they choose to show you. Send songs, videos, albums and playlists with a few words,
+  from any song's menu. A friend's page has what they play and played, their favourite song, and
+  what the two of you keep together. Friends live in Koda Cloud, end-to-end encrypted, and work
+  with Koda on Android, iPhone and Mac.
+- **Listen and watch together.** Start a room from the player bar, a friend's page or the watch
+  page, and everyone hears or sees the same moment, each on their own device. The room sits beside
+  the page with who is here, what's next and who added it, a chat, and reactions. The host decides
+  whether everyone can play, pause, skip and queue, and can hand the room to someone else.
+- **Shared playlists and blends.** A playlist everyone in it adds to and reorders, listed in the
+  sidebar with your own; and a blend with a friend, one mix of what you both play, new every week.
+- **Your card, and who sees what.** Your name, picture, a few words and a favourite song. Nobody
+  sees what you play until you turn them on, one by one, and one switch hides it from everyone.
+  Compare safety codes to be sure a friend is who they say.
+- **A video queue.** Play next and Add to queue in every video's menu, with the queue beside the
+  player to reorder, and it plays on before YouTube's own pick.
+- **Captions in your language.** Auto-translate captions in the player's settings has YouTube
+  translate them into any of a hundred languages as the video plays.
 - **Videos start and seek much faster.** A video starts in about a second, jumps land quickly,
   and going back to a video you just watched is almost instant. Changing the quality no longer
   interrupts it.

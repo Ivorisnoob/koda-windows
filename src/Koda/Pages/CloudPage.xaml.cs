@@ -370,7 +370,7 @@ public sealed partial class CloudPage : Page
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var intro = Stack(4,
             Title("Your library, everywhere"),
-            Body2("Keep your likes, playlists and history the same on every device you use Koda on, end-to-end encrypted."));
+            Body2("Keep your likes, playlists and history the same on every device you use Koda on, and listen together with friends. All of it is end-to-end encrypted."));
         Grid.SetColumn(intro, 1);
         heading.Children.Add(icon);
         heading.Children.Add(intro);

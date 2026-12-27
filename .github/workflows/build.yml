@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ivorisnoob/koda-cloud
-          ref: 092e4f43a7b53f64d245a0f8dae15c3ec331cf53
+          ref: ace3a0f05f2fc09fa81e8cebbdc02fb27e3fe244
           path: disposable-cloud
 
       - uses: actions/setup-go@v5
