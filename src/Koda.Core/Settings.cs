@@ -226,6 +226,9 @@ public sealed class Settings
     /// <summary>A notification with the song while Koda is in the background.</summary>
     public bool ShowsSongNotifications { get; set; } = true;
 
+    /// <summary>The language captions were last translated into, offered first the next time.</summary>
+    public string? CaptionTranslation { get; set; }
+
     /// <summary>A notification for what comes from friends while another window is in front.</summary>
     public bool ShowsFriendNotifications { get; set; } = true;
 

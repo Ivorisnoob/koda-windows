@@ -157,7 +157,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
 
         CaptionsIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
             Player.CaptionsOn ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush"];
-        var caption = Player.CurrentCaption;
+        var caption = Player.IsTranslating ? $"Translating into {Player.Translation?.Name}…" : Player.CurrentCaption;
         CaptionText.Text = caption;
         CaptionBox.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -764,6 +764,27 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         if (Player.CaptionTracks.Length == 0) App.Shell?.Note("This video has no captions");
     }
 
+    /// <summary>Captions in another language: the likely ones first, the rest one level down.</summary>
+    private static MenuFlyoutSubItem TranslateMenu()
+    {
+        var menu = new MenuFlyoutSubItem { Text = "Auto-translate captions", Icon = new FontIcon { Glyph = "\uF2B7" } };
+        var source = CaptionTracks.TranslationSource(Player.CaptionTracks, Player.CaptionsOn ? Player.CaptionTrack : null)?.Language;
+        var (suggested, others) = CaptionLanguage.Menu(source, App.Settings.CaptionTranslation, Windows.System.UserProfile.GlobalizationPreferences.Languages);
+        foreach (var language in suggested) menu.Items.Add(Item(language));
+        if (suggested.Length > 0) menu.Items.Add(new MenuFlyoutSeparator());
+        var more = new MenuFlyoutSubItem { Text = "More languages" };
+        foreach (var language in others) more.Items.Add(Item(language));
+        menu.Items.Add(more);
+        return menu;
+
+        static RadioMenuFlyoutItem Item(CaptionLanguage language)
+        {
+            var item = new RadioMenuFlyoutItem { Text = language.Name, GroupName = "VideoCaptions", IsChecked = Player.CaptionsOn && Player.Translation?.Id == language.Id };
+            item.Click += (_, _) => _ = Player.TranslateCaptionsAsync(language);
+            return item;
+        }
+    }
+
     private void OnTheaterClick(object sender, RoutedEventArgs e) => ToggleTheater();
 
     private void OnFullScreenClick(object sender, RoutedEventArgs e) => SetImmersive(!_immersive);
@@ -845,13 +866,14 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
                 {
                     Text = track.IsAutomatic ? $"{track.Name} (auto)" : track.Name,
                     GroupName = "VideoCaptions",
-                    IsChecked = Player.CaptionsOn && Player.CaptionTrack == track,
+                    IsChecked = Player.CaptionsOn && Player.CaptionTrack == track && Player.Translation is null,
                 };
                 item.Click += (_, _) => _ = Player.SelectCaptionAsync(track);
                 captions.Items.Add(item);
             }
 
             SettingsMenu.Items.Add(captions);
+            if (Player.CaptionTracks.Any(track => track.IsTranslatable)) SettingsMenu.Items.Add(TranslateMenu());
         }
 
         if (Player.Watch?.Chapters is { Length: > 0 })

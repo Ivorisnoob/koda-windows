@@ -43,7 +43,6 @@ public sealed partial class VideoPlaybackService
     private readonly MediaPlayer _player = new() { AutoPlay = false };
     private readonly SmoothMotionPlayback _smooth;
     private double _smoothAudioDelay;
-    private readonly HttpClient _http = new();
     private readonly ConnectionSpeed _speed = new();
     private DispatcherQueueTimer? _tick;
     private DispatcherQueueTimer? _sync;
@@ -114,7 +113,7 @@ public sealed partial class VideoPlaybackService
     private int _recoverAttempts;
     private DateTimeOffset _bufferingSince = DateTimeOffset.MaxValue;
     private bool _musicPausedForVideo;
-    private List<(double Start, double End, string Text)> _cues = [];
+    private CaptionCue[] _cues = [];
     private VideoCaptionTrack[] _captionTracks = [];
     private VideoCaptionTrack? _captionTrack;
     private string _caption = "";
@@ -136,7 +135,6 @@ public sealed partial class VideoPlaybackService
         _player.MediaFailed += (_, args) => OnDispatch(() => OnFailed(args));
         _player.PlaybackSession.PlaybackStateChanged += (_, _) => OnDispatch(OnStateChanged);
         NetworkInformation.NetworkStatusChanged += _ => OnDispatch(OnNetworkChanged);
-        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", ClientProfiles.Default.BrowserUserAgent);
     }
 
     // MARK: State
@@ -322,6 +320,8 @@ public sealed partial class VideoPlaybackService
         _captionTrack = null;
         _captionTracks = [];
         _cues = [];
+        StopTranslating();
+        Translation = null;
         CaptionsOn = false;
         _recoverAttempts = 0;
         _lastSavedPosition = -1;
@@ -891,10 +891,13 @@ public sealed partial class VideoPlaybackService
         {
             CaptionsOn = false;
             _caption = "";
+            // Out of sight, it isn't worth a request a minute; turned on again it goes on.
+            StopTranslating();
             Changed?.Invoke();
             return;
         }
 
+        if (Translation is { } language) { await TranslateCaptionsAsync(language); return; }
         if (_captionTracks.Length == 0) await LoadCaptionTracksAsync();
         if (_captionTracks.Length == 0) return;
         await SelectCaptionAsync(_captionTrack ?? _captionTracks[0]);
@@ -923,65 +926,72 @@ public sealed partial class VideoPlaybackService
 
     public async Task SelectCaptionAsync(VideoCaptionTrack track)
     {
+        StopTranslating();
+        Translation = null;
         _captionTrack = track;
-        try
-        {
-            var vtt = await _http.GetStringAsync(track.Url);
-            _cues = ParseVtt(vtt);
-            CaptionsOn = _cues.Count > 0;
-            _caption = "";
-        }
-        catch (Exception)
-        {
-            _cues = [];
-            CaptionsOn = false;
-        }
-
+        var video = Current?.Id;
+        CaptionCue[] cues;
+        try { cues = await EngineHost.Music.VideoCaptionCuesAsync(track); }
+        catch (MusicException) { cues = []; }
+        // Another video, or another choice, came meanwhile.
+        if (video != Current?.Id || _captionTrack != track || Translation is not null) return;
+        _cues = cues;
+        CaptionsOn = _cues.Length > 0;
+        _caption = "";
         Changed?.Invoke();
     }
 
-    private static List<(double Start, double End, string Text)> ParseVtt(string text)
+    /// <summary>What the captions are being translated into; null while they are in their own words.</summary>
+    public CaptionLanguage? Translation { get; private set; }
+
+    /// <summary>Asked for, and the first of it hasn't come yet.</summary>
+    public bool IsTranslating { get; private set; }
+
+    private CancellationTokenSource? _translating;
+
+    private void StopTranslating()
     {
-        var cues = new List<(double, double, string)>();
-        var lines = text.Replace("\r\n", "\n").Split('\n');
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            var arrow = line.IndexOf("-->", StringComparison.Ordinal);
-            if (arrow < 0) continue;
-            var startText = line[..arrow].Trim().Split(' ')[0];
-            var endText = line[(arrow + 3)..].Trim().Split(' ')[0];
-            if (!TryTime(startText, out var start) || !TryTime(endText, out var end)) continue;
-            var body = new StringBuilder();
-            for (i++; i < lines.Length && lines[i].Trim().Length > 0; i++)
-            {
-                if (body.Length > 0) body.Append('\n');
-                body.Append(Regex.Replace(lines[i], "<[^>]+>", ""));
-            }
-
-            var cue = System.Net.WebUtility.HtmlDecode(body.ToString()).Trim();
-            if (cue.Length > 0) cues.Add((start, end, cue));
-        }
-
-        return cues;
+        _translating?.Cancel();
+        _translating = null;
+        IsTranslating = false;
     }
 
-    private static bool TryTime(string text, out double seconds)
+    /// <summary>The captions in another language, translated by YouTube a stretch ahead of playback.</summary>
+    public async Task TranslateCaptionsAsync(CaptionLanguage language)
     {
-        seconds = 0;
-        var parts = text.Split(':');
-        if (parts.Length is < 2 or > 3) return false;
-        var values = new double[parts.Length];
-        for (var i = 0; i < parts.Length; i++)
+        if (_captionTracks.Length == 0) await LoadCaptionTracksAsync();
+        if (Current is null || CaptionTracks.Length == 0 || Core.Video.CaptionTracks.TranslationSource(_captionTracks, CaptionsOn ? _captionTrack : null) is not { } source)
         {
-            if (!double.TryParse(parts[i].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]))
-                return false;
+            App.Shell?.Note("This video has no captions that can be translated.");
+            return;
         }
 
-        seconds = parts.Length == 3
-            ? values[0] * 3600 + values[1] * 60 + values[2]
-            : values[0] * 60 + values[1];
-        return true;
+        StopTranslating();
+        var token = (_translating = new()).Token;
+        (Translation, _captionTrack, IsTranslating, CaptionsOn) = (language, source, true, true);
+        (_cues, _caption) = ([], "");
+        App.Settings.Update(settings => settings.CaptionTranslation = language.Id);
+        Changed?.Invoke();
+        try
+        {
+            await EngineHost.Music.TranslateCaptionsAsync(source, language.Id, () => Position, cues =>
+            {
+                if (token.IsCancellationRequested) return;
+                _cues = cues;
+                if (!IsTranslating) return;
+                IsTranslating = false;
+                Changed?.Invoke();
+            }, token);
+        }
+        catch (OperationCanceledException) { }
+        catch (MusicException error) when (!token.IsCancellationRequested)
+        {
+            App.Shell?.Note(error.Kind == MusicException.Reason.Network
+                ? "The captions couldn't be translated. Check your connection."
+                : $"YouTube won't translate these captions into {language.Name} right now.");
+            // Their own words are better than none.
+            await SelectCaptionAsync(source);
+        }
     }
 
     // MARK: Autoplay
@@ -1151,11 +1161,11 @@ public sealed partial class VideoPlaybackService
         SkipSponsor(Position);
         Tick?.Invoke();
 
-        if (CaptionsOn && _cues.Count > 0)
+        if (CaptionsOn && _cues.Length > 0)
         {
             var position = Position;
             var cue = _cues.LastOrDefault(c => c.Start <= position);
-            var text = cue.Text is not null && position <= cue.End ? cue.Text : "";
+            var text = cue is not null && position <= cue.End ? cue.Text : "";
             if (text != _caption)
             {
                 _caption = text;
@@ -1250,6 +1260,8 @@ public sealed partial class VideoPlaybackService
         _stream = null;
         _cues = [];
         _captionTracks = [];
+        StopTranslating();
+        Translation = null;
         CaptionsOn = false;
         CancelAutoplay();
         if (_musicPausedForVideo)
