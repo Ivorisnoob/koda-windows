@@ -127,8 +127,8 @@ internal static class UiCheck
         await Until(() => mia.State.PlaylistInvites.Count == 1, "Mia is asked to the playlist");
         await mia.Do("playlist_answer", new() { ["playlist"] = playlist, ["join"] = true });
         await Step("a shared playlist", () => FriendsUi.Go(new("playlist", playlist)), 2000);
-        await mia.Friends.EditAsync(playlist, new SharedPlaylistEdit.Add([FriendsScenario.Song("Mias Pick")], id));
-        await Until(() => Shows("Mias Pick"), "a friend's song shows up on the open page");
+        await mia.Friends.EditAsync(playlist, new SharedPlaylistEdit.Add([FriendsScenario.Song("MiasPick")], id));
+        await Until(() => Shows("MiasPick"), "a friend's song shows up on the open page");
         await Step("a shared playlist, a song from a friend", () => { });
         await Step("people", () => _ = FriendDialogs.PeopleAsync(playlist));
         await Close();
