@@ -191,7 +191,8 @@ internal sealed class CloudFriends : IRoomLink, IDisposable
         if (_disposed || !IsOpen) return;
         if (news.Frames.Length > 0) _host.Send(news.Frames);
         var changed = false;
-        if (news.State is { } fresh && fresh != State)
+        // Two steps can be delivered out of order; the later state stands, or a room just left would open again.
+        if (news.State is { } fresh && fresh != State && fresh.Version >= State.Version)
         {
             State = fresh;
             changed = true;

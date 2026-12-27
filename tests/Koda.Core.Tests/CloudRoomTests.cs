@@ -227,6 +227,9 @@ public sealed class CloudRoomTests
         _room.Rejoin();
         Assert.Null(_room.Unplayable);
         // Asked as a device with nothing on it: what it stands on has failed.
+        // The client says nothing at first, so soon after the last load: it is asked again.
+        await Step(new JsonObject { ["do"] = "none" });
+        Assert.Null(_room.Unplayable);
         await Step(Do("load", "a", position: 12_000));
         Assert.Null(_link.Asked!["item_id"]);
         Assert.Equal(["load a@12 playing then "], _songs.Took());
@@ -335,6 +338,25 @@ public sealed class CloudRoomTests
         Assert.False(_room.IsHeld);
         _room.StoppedHere(video: false);
         Assert.True(_room.IsHeld);
+    }
+
+    [Fact]
+    public async Task Playing_the_other_player_steps_out_of_the_way_of_the_room()
+    {
+        await Follow();
+        // With nothing to play there, the button means nothing.
+        Assert.False(_room.Takes(new RoomAsk.Play(), video: true));
+        Assert.False(_room.IsHeld);
+        _films.Now = new(new("f1", Item("v", "video")), 40, false, false);
+        Assert.False(_room.Takes(new RoomAsk.Play(), video: true));
+        Assert.True(_room.IsHeld);
+        Assert.Equal(["pause"], _songs.Took());
+        await Step(Do("play"));
+        Assert.Empty(_songs.Took());
+        // Play on the room's own player goes back in.
+        Assert.True(_room.Takes(new RoomAsk.Play(), video: false));
+        Assert.False(_room.IsHeld);
+        Assert.Empty(_link.Took());
     }
 
     [Fact]

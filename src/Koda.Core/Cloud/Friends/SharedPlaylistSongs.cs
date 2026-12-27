@@ -21,10 +21,13 @@ internal abstract record SharedPlaylistEdit
 /// <summary>A shared playlist's name, summary and songs (<c>playlist_get</c>), and the edit that makes it read as this device now has it.</summary>
 internal sealed class SharedPlaylistSongs
 {
+    /// <param name="Song">Null for a song this version can't read, such as one a newer app added. It
+    /// isn't shown, but it goes back with every edit: the whole list is sent, so leaving it out
+    /// would take it from everyone.</param>
     /// <param name="AddedBy">The account that added it.</param>
     /// <param name="Raw">The song as the client gave it, sent back untouched so an edit writes only
     /// what changed: a field another app writes that this one doesn't know survives it.</param>
-    private sealed record Entry(Song Song, string? AddedBy, JsonObject Raw);
+    private sealed record Entry(Song? Song, string? AddedBy, JsonObject Raw);
 
     /// <summary>
     /// A row as a list shows it. Its id is the song and which of its places in the list it is, so a
@@ -46,22 +49,24 @@ internal sealed class SharedPlaylistSongs
             var raw = row.DeepClone().AsObject();
             var addedBy = raw.Text("added_by");
             raw.Remove("added_by");
-            if (CloudLibraryCodec.Read<Song>(raw) is { } song) _entries.Add(new(song, addedBy, raw));
+            var song = CloudLibraryCodec.Read<Song>(raw);
+            if (song is not null || raw.Text("id") is { Length: > 0 }) _entries.Add(new(song, addedBy, raw));
         }
     }
 
-    public Song[] Songs => [.. _entries.Select(entry => entry.Song)];
+    public Song[] Songs => [.. _entries.Select(entry => entry.Song).OfType<Song>()];
 
-    public Row[] Rows => [.. RowIds().Zip(_entries, (id, entry) => new Row(id, entry.Song, entry.AddedBy))];
+    public Row[] Rows => [.. RowIds().Zip(_entries, (id, entry) => entry.Song is { } song ? new Row(id, song, entry.AddedBy) : null).OfType<Row>()];
 
     private string[] RowIds()
     {
         Dictionary<string, int> seen = new(StringComparer.Ordinal);
         return [.. _entries.Select(entry =>
         {
-            var place = seen.GetValueOrDefault(entry.Song.Id);
-            seen[entry.Song.Id] = place + 1;
-            return $"{entry.Song.Id}#{place}";
+            var id = entry.Song?.Id ?? entry.Raw.Text("id")!;
+            var place = seen.GetValueOrDefault(id);
+            seen[id] = place + 1;
+            return $"{id}#{place}";
         })];
     }
 
@@ -85,7 +90,7 @@ internal sealed class SharedPlaylistSongs
         {
             case SharedPlaylistEdit.Add(var songs, var by):
                 // What the playlist holds already isn't added a second time.
-                var held = _entries.Select(entry => entry.Song.Id).ToHashSet(StringComparer.Ordinal);
+                var held = _entries.Select(entry => entry.Song?.Id ?? entry.Raw.Text("id")!).ToHashSet(StringComparer.Ordinal);
                 var fresh = songs.Where(song => held.Add(song.Id))
                     .Select(song => new Entry(song, by.Length == 0 ? null : by, CloudLibraryCodec.WriteSong(song))).ToArray();
                 _entries.AddRange(fresh);

@@ -8,7 +8,7 @@
     NavigationCacheMode="Enabled">
     <Grid>
         <ScrollViewer x:Name="Scroll">
-            <StackPanel Margin="26,16,26,32" Spacing="28">
+            <StackPanel x:Name="Sections" Margin="26,16,26,32" Spacing="28">
                 <Grid>
                     <TextBlock x:Name="Greeting" Text="Home" Style="{ThemeResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                     <Button
@@ -120,7 +120,6 @@
                     </StackPanel>
                 </Grid>
 
-                <ContentPresenter x:Name="ListeningNow" />
                 <controls:ShelvesView x:Name="Shelves" />
                 <ContentPresenter x:Name="SkeletonHost" />
             </StackPanel>

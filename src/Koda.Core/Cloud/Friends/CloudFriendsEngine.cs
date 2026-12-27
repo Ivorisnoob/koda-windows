@@ -198,8 +198,9 @@ internal sealed class CloudFriendsEngine : IDisposable
             if (said["save"] is not null) ClientSaysSave = true;
             Keep(said, later: Passes(action));
             return (said, action == "activity" ? null : Read());
-        }, _closed.Token);
-        await DeliverAsync(answer, state);
+        // Straight on from there, not by way of a busy UI thread: frames go out in the order they were made.
+        }, _closed.Token).ConfigureAwait(false);
+        await DeliverAsync(answer, state).ConfigureAwait(false);
         _ = Task.Run(async () => { try { await RunAsync(); } catch (Exception e) when (Expected(e)) { } });
         return answer;
     }
@@ -229,9 +230,9 @@ internal sealed class CloudFriendsEngine : IDisposable
             var said = _account.FriendsCall("friends.act", args);
             Keep(said, later: false);
             return (said, Read());
-        }, _closed.Token);
+        }, _closed.Token).ConfigureAwait(false);
         if (answer is null) return;
-        await DeliverAsync(answer, state);
+        await DeliverAsync(answer, state).ConfigureAwait(false);
         _ = Task.Run(async () => { try { await RunAsync(); } catch (Exception e) when (Expected(e)) { } });
     }
 

@@ -268,7 +268,9 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
         {
             while (!running.IsCancellationRequested)
             {
-                await step();
+                // One step that failed isn't the end of keeping in step.
+                try { await step(); }
+                catch (Exception e) when (e is not OperationCanceledException) { Debug.WriteLine($"Koda Cloud: a step in the room failed: {e}"); }
                 await Task.Delay(period, running.Token);
             }
         }
@@ -349,7 +351,8 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
         });
         // Left, or paused here, while it was asked.
         if (answer is null || !IsFollowing || IsHeld || Room?.Id != room.Id) return false;
-        _loadsAgain = false;
+        // The client waits a few seconds before it says to load the same thing twice: asked until it does.
+        if (answer.Text("do") == "load") _loadsAgain = false;
         if (_active is null && now is not null) _active = deck;
         // The answer is for the moment it was asked.
         var late = (Clock() - asked).TotalSeconds;
@@ -467,7 +470,13 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
                 Leave();
                 return false;
         }
-        if (!IsOn(deck)) return false;
+        if (!IsOn(deck))
+        {
+            // Play on the other player means that, not the room's: without this the room would take
+            // the sound back within a second. The room goes on, and Play on its own player rejoins.
+            if (ask is RoomAsk.Play && deck.Now is not null) PauseHere();
+            return false;
+        }
         switch (ask)
         {
             case RoomAsk.Play: return Play();

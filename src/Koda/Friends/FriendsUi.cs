@@ -144,12 +144,14 @@ internal static class FriendsUi
     {
         // One room at a time: the one it is in opens, and people are invited from there.
         if (CloudHost.Room is { Room: not null } or { Joining: not null }) App.Shell?.ShowRoom(true);
+        else if (CloudHost.RoomProblem is { } problem) Note(problem);
         else _ = FriendDialogs.StartRoomAsync(invite);
     }
 
     /// <summary>Into a room somebody else has, out of the one this PC is in first: there is only ever one.</summary>
     internal static async Task<FriendsOutcome> JoinAsync(CloudFriends friends, string id)
     {
+        if (CloudHost.RoomProblem is { } problem) return new(FriendsOutcomeKind.Refused, new(), Problem: problem);
         if (friends.Room.Room is not null || friends.Room.Joining is not null)
         {
             friends.Room.Leave();

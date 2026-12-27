@@ -215,6 +215,21 @@ public sealed class FriendsTests
     }
 
     [Fact]
+    public void A_song_this_version_cannot_read_stays_in_the_playlist()
+    {
+        // The whole list goes out: one left out here would be taken from everyone.
+        var newer = new JsonObject { ["id"] = "n", ["title"] = "From a newer app", ["artists"] = "written another way" };
+        var list = new SharedPlaylistSongs(new() { ["name"] = "Road Trip", ["songs"] = new JsonArray(CloudLibraryCodec.WriteSong(Song("a")), newer, CloudLibraryCodec.WriteSong(Song("b"))) });
+        Assert.Equal("ab", Ids(list));
+        Assert.Equal(["a#0", "b#0"], list.Rows.Select(r => r.Id));
+        Assert.True(list.Apply(new SharedPlaylistEdit.Rename("Longer Trip", "")));
+        Assert.True(list.Apply(new SharedPlaylistEdit.Move(["b#0"], "a#0")));
+        var sent = list.Edit("p")["songs"]!.AsArray();
+        Assert.Equal(["b", "a", "n"], sent.Select(s => s!["id"]!.GetValue<string>()));
+        Assert.Equal("written another way", sent[2]!["artists"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void Adding_skips_what_the_playlist_has()
     {
         var list = Playlist("a", "b");

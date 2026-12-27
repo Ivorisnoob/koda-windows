@@ -328,7 +328,7 @@ public sealed partial class VideoPlaybackService
         Quality = App.Settings.VideoQuality;
         CancelAutoplay();
         _musicPausedForVideo |= PlaybackService.Instance.IsPlaying;
-        PlaybackService.Instance.PauseForVideo();
+        PlaybackService.Instance.PauseAlone();
         Changed?.Invoke();
         await OpenAsync(video, startAt ?? App.Library.ProgressOf(video.Id)?.ResumeAt ?? 0, Quality, record: true);
     }
@@ -769,7 +769,7 @@ public sealed partial class VideoPlaybackService
         else
         {
             _musicPausedForVideo |= PlaybackService.Instance.IsPlaying;
-            PlaybackService.Instance.PauseForVideo();
+            PlaybackService.Instance.PauseAlone();
             CancelAutoplay();
             _shouldPlay = true;
             PlayCore();

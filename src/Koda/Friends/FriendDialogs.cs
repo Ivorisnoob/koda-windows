@@ -511,6 +511,7 @@ internal static class FriendDialogs
     internal static async void OpenInvite(string link)
     {
         _isSettingUp = false;
+        if (App.Shell?.Content?.XamlRoot is null) { _waiting = link; return; }
         switch (FriendsUi.Access)
         {
             case FriendsAccess.Open: await AnswerAsync(link); break;
@@ -530,7 +531,7 @@ internal static class FriendDialogs
     /// <summary>Friends opened, or closed: an invite that waited for it is answered now.</summary>
     internal static void GoOn()
     {
-        if (_waiting is not { } link || FriendsUi.Access is FriendsAccess.Opening) return;
+        if (_waiting is not { } link || FriendsUi.Access is FriendsAccess.Opening || App.Shell?.Content?.XamlRoot is null) return;
         if (FriendsUi.Access != FriendsAccess.Open && _isSettingUp) return;
         _waiting = null;
         OpenInvite(link);

@@ -47,6 +47,7 @@ public sealed partial class FriendsPage : Page
     {
         base.OnNavigatedTo(args);
         if (args.Parameter as string == "received" && args.NavigationMode != NavigationMode.Back) Tabs.SelectedItem = ReceivedTab;
+        else Tabs.SelectedItem ??= FriendsTab;
     }
 
     private void OnAdd(object sender, RoutedEventArgs e) => _ = FriendDialogs.AddFriendAsync();

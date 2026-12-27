@@ -22,7 +22,7 @@
             <Button x:Name="CardButton" Grid.Column="1" Click="OnCard" Visibility="Collapsed" />
             <Button x:Name="AddButton" Grid.Column="2" Click="OnAdd" Style="{ThemeResource AccentButtonStyle}" Visibility="Collapsed" />
             <SelectorBar x:Name="Tabs" Grid.Row="1" Grid.ColumnSpan="3" Margin="-12,0,0,0" SelectionChanged="OnTab" Visibility="Collapsed">
-                <SelectorBarItem x:Name="FriendsTab" Text="Friends" IsSelected="True" />
+                <SelectorBarItem x:Name="FriendsTab" Text="Friends" />
                 <SelectorBarItem x:Name="ReceivedTab" Text="Sent to you" />
             </SelectorBar>
         </Grid>

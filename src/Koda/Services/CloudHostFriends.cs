@@ -46,7 +46,20 @@ internal static partial class CloudHost
         songs.RoomTakes = ask => Room?.Takes(ask, video: false) == true;
         films.RoomTakes = ask => Room?.Takes(ask, video: true) == true;
         songs.RoomStopped += () => Room?.StoppedHere(video: false);
+        // Friends hear at once that this device went private, also with nothing playing.
+        var wasKept = App.Settings.SavesListeningHistory;
+        App.Settings.Changed += settings =>
+        {
+            if (settings.SavesListeningHistory == wasKept) return;
+            wasKept = settings.SavesListeningHistory;
+            _queue?.TryEnqueue(PlayingChanged);
+        };
     }
+
+    /// <summary>Why nothing said in a room would arrive now, or null: rooms live on the connection that Sync Automatically keeps.</summary>
+    internal static string? RoomProblem => _session is not { } session ? null
+        : !session.Auto ? "Turn on Sync Automatically in Koda Cloud to listen or watch together."
+        : session.LiveElsewhere ? ElsewhereStatus : null;
 
     /// <summary>Plays or opens something a friend plays, sent or likes, as if it came from another device.</summary>
     internal static Task CarryOutAsync(string action, CloudItem item) => ReceiveItem(action, item, _session?.Lifetime.Token ?? default);

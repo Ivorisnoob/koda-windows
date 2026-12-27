@@ -437,8 +437,8 @@ public sealed partial class PlaybackService
         if (_wantsToPlay) Toggle();
     }
 
-    /// <summary>The same, whatever room the songs are in: a video starting is the room's doing, or was asked of it already.</summary>
-    internal void PauseForVideo() => ByRoom(Pause);
+    /// <summary>The same, here alone whatever room the songs are in: a video starting is the room's doing, or was asked of it already.</summary>
+    internal void PauseAlone() => ByRoom(Pause);
 
     /// <summary>Starts the songs again, for a video stepping aside.</summary>
     public void Play()

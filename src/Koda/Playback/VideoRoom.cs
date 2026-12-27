@@ -144,7 +144,8 @@ public sealed partial class VideoPlaybackService
 
     private void SetRoomRate(double rate)
     {
-        try { _player.PlaybackSession.PlaybackRate = rate; }
+        // Told every second while following: set only when it differs, a change costs the player a moment.
+        try { if (Math.Abs(_player.PlaybackSession.PlaybackRate - rate) > 0.0001) _player.PlaybackSession.PlaybackRate = rate; }
         catch (Exception) { } // a source that refuses a rate plays on at 1x
     }
 

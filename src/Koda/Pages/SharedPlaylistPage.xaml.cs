@@ -205,10 +205,13 @@ public sealed partial class SharedPlaylistPage : Page
         if (_model is not { } model || _pressed is not { } row) yield break;
         var at = Array.FindIndex(model.Rows, r => r.Id == row);
         if (at < 0) yield break;
-        var up = SongMenu.Item("Move up", "\uE74A", () => model.Edit(new SharedPlaylistEdit.Move([row], model.Rows[at - 1].Id)));
-        up.IsEnabled = at > 0;
+        // The neighbours as they are now: a friend can change the list while the menu is open.
+        var above = at > 0 ? model.Rows[at - 1].Id : null;
+        var below = at + 2 < model.Rows.Length ? model.Rows[at + 2].Id : null;
+        var up = SongMenu.Item("Move up", "\uE74A", () => model.Edit(new SharedPlaylistEdit.Move([row], above)));
+        up.IsEnabled = above is not null;
         yield return up;
-        var down = SongMenu.Item("Move down", "\uE74B", () => model.Edit(new SharedPlaylistEdit.Move([row], at + 2 < model.Rows.Length ? model.Rows[at + 2].Id : null)));
+        var down = SongMenu.Item("Move down", "\uE74B", () => model.Edit(new SharedPlaylistEdit.Move([row], below)));
         down.IsEnabled = at < model.Rows.Length - 1;
         yield return down;
         yield return SongMenu.Item("Remove for everyone", "\uE738", () => model.Edit(new SharedPlaylistEdit.Remove([row])));

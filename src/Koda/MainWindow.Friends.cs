@@ -53,6 +53,8 @@ public sealed partial class MainWindow
         CloudHost.Changed += () => dispatch.TryEnqueue(FriendsChanged);
         Activated += (_, args) => IsInFront = args.WindowActivationState != WindowActivationState.Deactivated;
         PageHost.SizeChanged += (_, _) => PlaceRoom();
+        // An invite link can start Koda: it is asked about once there is a window to ask in.
+        PageHost.Loaded += (_, _) => FriendDialogs.GoOn();
         FriendsChanged();
     }
 
@@ -225,7 +227,8 @@ public sealed partial class MainWindow
         _noticeTimer.Start();
     }
 
-    private void OnNoticeClosed(InfoBar sender, object args) => CloseNotice();
+    // Once the bar has closed itself: opened again for the next notice within its own click, it would close that one too.
+    private void OnNoticeClosed(InfoBar sender, object args) => DispatcherQueue.TryEnqueue(CloseNotice);
 
     private void CloseNotice()
     {
