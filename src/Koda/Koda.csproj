@@ -46,6 +46,15 @@
     <Content Include="$(KodaCloudClientPath)" Link="koda_client.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The workflow's check that opens every friends screen (tests/Koda.Ui.Check); no other build has it. -->
+  <PropertyGroup Condition="'$(KodaUiCheck)' == 'true'">
+    <DefineConstants>$(DefineConstants);KODA_UI_CHECK</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(KodaUiCheck)' == 'true'">
+    <Compile Include="..\..\tests\Koda.Ui.Check\UiCheck.cs" Link="UiCheck.cs" />
+    <Compile Include="..\..\tests\Koda.Cloud.Smoke\Device.cs" Link="Device.cs" />
+  </ItemGroup>
+
   <!-- The shell is wired to the engine. -->
   <ItemGroup>
     <ProjectReference Include="..\Koda.Core\Koda.Core.csproj" />

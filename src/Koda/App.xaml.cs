@@ -181,6 +181,9 @@ public partial class App : Application
                 HandleArguments(shell, pending);
             }
         }));
+#if KODA_UI_CHECK
+        UiCheck.Start();
+#endif
     }
 
     /// <summary>Shell activations that arrive as arguments: Jump List tasks and koda:// links.</summary>

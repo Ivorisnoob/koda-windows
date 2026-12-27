@@ -178,10 +178,3 @@ static void Require(bool condition, string check)
     if (!condition) throw new InvalidOperationException(check);
     Console.WriteLine($"PASS: {check}");
 }
-
-sealed class MemorySecrets : ISecretStore
-{
-    private string? _secret;
-    public string? Read() => _secret;
-    public void Write(string? value) => _secret = value;
-}
