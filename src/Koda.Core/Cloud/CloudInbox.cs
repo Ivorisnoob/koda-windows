@@ -11,6 +11,10 @@ internal sealed record CloudItem(string Kind, string Id, string Title, string Ar
         ["artwork_url"] = ArtworkUrl, ["duration_ms"] = DurationMs,
     };
 
+    /// <summary>A song to hear: a music video played as a song is one too, since in a room a video means watching.</summary>
+    public static CloudItem Of(Song song) => new("song", song.Id, song.Title, song.ArtistLine, song.Artwork?.Url.ToString(),
+        song.Duration is { } seconds && double.IsFinite(seconds) ? (long)(seconds * 1000) : null);
+
     public static CloudItem? Read(JsonNode? json)
     {
         if (json is not JsonObject value || CloudInbox.Text(value, "kind") is not ("song" or "video" or "album" or "playlist" or "artist") ||

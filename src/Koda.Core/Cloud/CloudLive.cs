@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 
 namespace Koda.Core.Cloud;
 
@@ -59,6 +60,7 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
     private bool _connected;
     private int _running;
     private long _blockedUntil;
+    private Channel<byte[]>? _passing;
 
     internal bool IsConnected => Volatile.Read(ref _connected);
 
@@ -102,6 +104,31 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
         catch (ObjectDisposedException) { return false; }
     }
 
+    /// <summary>
+    /// Sends frames that friends' client made, in the order they are given. Dropped while the
+    /// connection is down: what matters of them the client says again.
+    /// </summary>
+    internal void Pass(IEnumerable<byte[]> frames)
+    {
+        if (!IsConnected || Volatile.Read(ref _passing) is not { } passing) return;
+        foreach (var frame in frames) passing.Writer.TryWrite(frame);
+    }
+
+    private async Task PassOn(ClientWebSocket socket, Channel<byte[]> passing, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var frame in passing.Reader.ReadAllAsync(ct))
+            {
+                var wait = Interlocked.Read(ref _blockedUntil) - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (wait > 0) await Task.Delay(TimeSpan.FromMilliseconds(wait), ct);
+                await SendFrame(socket, frame, ct);
+            }
+        }
+        // The connection's own reading ends it and opens the next.
+        catch (Exception e) when (e is WebSocketException or ObjectDisposedException or InvalidOperationException) { }
+    }
+
     internal async Task RunAsync(CancellationToken ct)
     {
         if (Interlocked.Exchange(ref _running, 1) != 0) throw new InvalidOperationException("A live loop is already running.");
@@ -131,6 +158,7 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
                     Volatile.Write(ref _socket, socket);
                     using var connection = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     var heartbeat = Task.CompletedTask;
+                    var passing = Channel.CreateUnbounded<byte[]>(new() { SingleReader = true });
                     try
                     {
                         using var welcome = CancellationTokenSource.CreateLinkedTokenSource(connection.Token);
@@ -145,8 +173,9 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
                             fresh = !DelayLimit(frame);
                             throw new WebSocketException("Cloud did not accept the live session.");
                         }
+                        Volatile.Write(ref _passing, passing);
                         Volatile.Write(ref _connected, true);
-                        heartbeat = Maintain(socket, frame, connection.Token);
+                        heartbeat = Task.WhenAll(Maintain(socket, frame, connection.Token), PassOn(socket, passing, connection.Token));
                         await Deliver(frame, connection.Token);
                         while (!connection.IsCancellationRequested)
                         {
@@ -167,6 +196,7 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
                     {
                         Volatile.Write(ref _connected, false);
                         Volatile.Write(ref _socket, null);
+                        Volatile.Write(ref _passing, null);
                         await connection.CancelAsync();
                         try { await heartbeat; } catch (OperationCanceledException) { }
                     }
@@ -221,11 +251,14 @@ internal sealed class CloudLive(CloudAccount account, Func<JsonObject, Cancellat
     private async Task Maintain(ClientWebSocket socket, JsonObject welcome, CancellationToken ct)
     {
         var renew = (welcome["session_expires_ms"]?.GetValue<long>() ?? 0) - 45_000;
+        // A few readings of the server's clock at once: the client keeps the best of them, and a
+        // room is only as level as its members' clocks.
+        var readings = 4;
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                await Task.Delay(TimeSpan.FromSeconds(20), ct);
+                await Task.Delay(readings-- > 0 ? TimeSpan.FromMilliseconds(400) : TimeSpan.FromSeconds(20), ct);
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 if (now < Interlocked.Read(ref _blockedUntil)) continue;
                 byte[] frame;

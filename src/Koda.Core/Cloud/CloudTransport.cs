@@ -6,6 +6,10 @@ namespace Koda.Core.Cloud;
 internal interface ICloudTransport
 {
     Task<byte[]> SendAsync(Uri origin, HttpMethod method, string path, byte[]? body, string? token, CancellationToken ct);
+
+    /// <summary>The same request with whatever the server answered, a refusal included: friends' client reads those itself.</summary>
+    Task<(int Status, byte[] Body)> ExchangeAsync(Uri origin, HttpMethod method, string path, byte[]? body, string? token, CancellationToken ct)
+        => throw new NotSupportedException();
 }
 
 internal sealed class CloudTransport : ICloudTransport
@@ -18,6 +22,18 @@ internal sealed class CloudTransport : ICloudTransport
     }) { Timeout = TimeSpan.FromSeconds(45), MaxResponseContentBufferSize = 32 * 1024 * 1024 };
 
     public async Task<byte[]> SendAsync(Uri origin, HttpMethod method, string path, byte[]? body, string? token, CancellationToken ct)
+    {
+        var (status, bytes) = await ExchangeAsync(origin, method, path, body, token, ct);
+        if (status is >= 200 and < 300) return bytes;
+        string? code = null;
+        try { code = JsonNode.Parse(bytes)?["code"]?.GetValue<string>(); }
+        catch (System.Text.Json.JsonException) { }
+        catch (InvalidOperationException) { }
+        code ??= $"http_{status}";
+        throw new CloudException(code, $"The Koda Cloud server refused the request ({code}).");
+    }
+
+    public async Task<(int Status, byte[] Body)> ExchangeAsync(Uri origin, HttpMethod method, string path, byte[]? body, string? token, CancellationToken ct)
     {
         if (!path.StartsWith('/') || path.StartsWith("//") || path.Contains('\\'))
             throw new ArgumentException("Expected a Cloud API path.", nameof(path));
@@ -33,13 +49,6 @@ internal sealed class CloudTransport : ICloudTransport
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-protobuf");
         }
         using var response = await Client.SendAsync(request, ct);
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        if (response.IsSuccessStatusCode) return bytes;
-        string? code = null;
-        try { code = JsonNode.Parse(bytes)?["code"]?.GetValue<string>(); }
-        catch (System.Text.Json.JsonException) { }
-        catch (InvalidOperationException) { }
-        code ??= $"http_{(int)response.StatusCode}";
-        throw new CloudException(code, $"The Koda Cloud server refused the request ({code}).");
+        return ((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(ct));
     }
 }
