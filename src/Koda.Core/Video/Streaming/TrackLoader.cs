@@ -246,8 +246,9 @@ public sealed class TrackLoader : IDisposable
             for (long size = segment.Length; last < most && size < MostPerRequest; size += rendition.Segments[last].Length)
             {
                 var next = last + 1;
+                // Not on into the next in this one's size when another was chosen meanwhile.
                 if (rendition.Segments[next].Offset != rendition.Segments[last].Offset + rendition.Segments[last].Length
-                    || (_assigned[next] ?? rendition) != rendition || _store.Has(rendition, next)
+                    || (_assigned[next] ?? _target) != rendition || _store.Has(rendition, next)
                     || rendition.Segments[next].Start - from > TimeAhead || held + size > MostAhead)
                 {
                     break;
