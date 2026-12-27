@@ -12,13 +12,23 @@ namespace Koda.Interop;
 ///
 ///   koda://open                  bring Koda forward
 ///   koda://search?q=daft+punk    search YouTube Music
+///   koda-cloud://invite?…        become friends with whoever gave the link
 /// </summary>
 internal static class ProtocolActivation
 {
     public const string Scheme = "koda";
 
-    /// <summary>Register (or refresh) the per-user handler. Cheap and idempotent.</summary>
+    /// <summary>Koda Cloud's links, the same on every device: an invite to be friends.</summary>
+    private const string CloudScheme = "koda-cloud";
+
+    /// <summary>Register (or refresh) the per-user handlers. Cheap and idempotent.</summary>
     public static void Register()
+    {
+        Register(Scheme, "Koda");
+        Register(CloudScheme, "Koda Cloud");
+    }
+
+    private static void Register(string scheme, string name)
     {
         var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe))
@@ -28,15 +38,15 @@ internal static class ProtocolActivation
 
         try
         {
-            using var root = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{Scheme}", writable: true);
+            using var root = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{scheme}", writable: true);
             if (root is null)
             {
                 return;
             }
 
-            root.SetValue(null, "URL:Koda");
+            root.SetValue(null, $"URL:{name}");
             root.SetValue("URL Protocol", "");
-            root.SetValue("FriendlyTypeName", "Koda link");
+            root.SetValue("FriendlyTypeName", $"{name} link");
             using (var icon = root.CreateSubKey("DefaultIcon", writable: true))
             {
                 icon?.SetValue(null, $"\"{exe}\",0");
@@ -57,6 +67,23 @@ internal static class ProtocolActivation
         var handled = false;
         foreach (var arg in args)
         {
+            if (Core.Cloud.FriendsText.InviteLink(arg) is { } invite)
+            {
+                handled = true;
+                window.ShowFromTray();
+                Friends.FriendDialogs.OpenInvite(invite);
+                continue;
+            }
+
+            if (arg.StartsWith($"{CloudScheme}:", StringComparison.OrdinalIgnoreCase))
+            {
+                // A pairing code: it is for the device's own camera or box, on the Koda Cloud page.
+                handled = true;
+                window.ShowFromTray();
+                window.NavigateTo(typeof(Pages.CloudPage));
+                continue;
+            }
+
             if (!TryParse(arg, out var uri))
             {
                 continue;

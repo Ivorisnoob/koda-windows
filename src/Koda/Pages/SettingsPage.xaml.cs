@@ -116,6 +116,7 @@ public sealed partial class SettingsPage : Page
         CloseToTraySwitch.IsOn = settings.CloseToTray;
         OpenAtLoginSwitch.IsOn = Startup.IsEnabled;
         NotificationsSwitch.IsOn = settings.ShowsSongNotifications;
+        FriendNotificationsSwitch.IsOn = settings.ShowsFriendNotifications;
         RefreshEnergySaver();
 
         YouLyPlusSwitch.IsOn = settings.IsEnabled(LyricsSource.YouLyPlus);
@@ -726,6 +727,12 @@ public sealed partial class SettingsPage : Page
     {
         if (!_loaded) return;
         App.SetCloseToTray(CloseToTraySwitch.IsOn);
+    }
+
+    private void OnFriendNotificationsToggled(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        App.Settings.Update(s => s.ShowsFriendNotifications = FriendNotificationsSwitch.IsOn);
     }
 
     private void OnNotificationsToggled(object sender, RoutedEventArgs e)

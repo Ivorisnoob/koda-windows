@@ -258,12 +258,23 @@ public static class VideoGrid
     {
         var menu = new MenuFlyout();
         menu.Items.Add(SongMenu.Item("Play", "", () => App.Shell?.OpenVideo(video)));
+        if (VideoPlaybackService.Instance is { HasVideo: true } player && player.Current?.Id != video.Id)
+        {
+            menu.Items.Add(SongMenu.Item("Play next", "\uE8A5", () => player.PlayNext(video)));
+            menu.Items.Add(SongMenu.Item("Add to queue", "\uE71C", () =>
+            {
+                player.AddToQueue(video);
+                if (!player.IsInRoom) App.Shell?.Note($"Added “{video.Title}” to the queue.");
+            }));
+        }
+
         if (video.Channel?.Id is { } channel)
         {
             menu.Items.Add(SongMenu.Item("Go to channel", "", () => App.Shell?.NavigateTo(typeof(VideoChannelPage), channel)));
         }
 
         menu.Items.Add(PlaylistMenu(video));
+        if (!video.IsLive && Friends.FriendsUi.CanSend) menu.Items.Add(Friends.FriendsUi.SendMenuItem(Koda.Core.Cloud.CloudItem.Of(video)));
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(SongMenu.Item("Copy link", "", () => CopyLink(video)));
         menu.Items.Add(SongMenu.Item("Open on YouTube", "", () => OpenOnYouTube(video)));

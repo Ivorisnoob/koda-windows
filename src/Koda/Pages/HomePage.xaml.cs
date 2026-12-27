@@ -43,6 +43,7 @@ public sealed partial class HomePage : Page
     public HomePage()
     {
         InitializeComponent();
+        ListeningNow.Content = new Friends.ListeningShelf(Scroll);
         SongMenu.Attach(Picks, () => _state?.Picks ?? []);
     }
 

@@ -82,6 +82,20 @@
                     QuerySubmitted="OnSearchSubmitted"
                     SizeChanged="OnTitleBarPartsChanged"
                     AutomationProperties.Name="Search YouTube Music" />
+
+                <Button
+                    x:Name="RoomButton"
+                    Grid.Column="4"
+                    Height="26"
+                    Padding="6,0,10,0"
+                    Margin="8,0"
+                    CornerRadius="13"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Visibility="Collapsed"
+                    Click="OnRoomClick"
+                    SizeChanged="OnTitleBarPartsChanged"
+                    ToolTipService.ToolTip="Show or hide the room" />
             </Grid>
         </Grid>
 
@@ -122,6 +136,11 @@
                         <muxc:NavigationViewItem Content="Browse" Tag="browse" ToolTipService.ToolTip="Browse moods and genres">
                             <muxc:NavigationViewItem.Icon>
                                 <FontIcon Glyph="&#xE8A9;" />
+                            </muxc:NavigationViewItem.Icon>
+                        </muxc:NavigationViewItem>
+                        <muxc:NavigationViewItem x:Name="FriendsItem" Content="Friends" Tag="friends" ToolTipService.ToolTip="What friends play, and what they send you">
+                            <muxc:NavigationViewItem.Icon>
+                                <FontIcon Glyph="&#xE902;" />
                             </muxc:NavigationViewItem.Icon>
                         </muxc:NavigationViewItem>
                         <muxc:NavigationViewItem x:Name="SearchResultsItem" Content="Search Results" Tag="search" Visibility="Collapsed" ToolTipService.ToolTip="Search results">
@@ -289,7 +308,11 @@
                         </muxc:NavigationViewItem>
                     </muxc:NavigationView.FooterMenuItems>
 
-                    <Grid>
+                    <Grid x:Name="PageHost">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                         <Frame x:Name="ContentFrame" />
                         <!-- Non-blocking notes and faults: never a dialog. -->
                         <muxc:InfoBar
@@ -301,6 +324,22 @@
                             IsOpen="False"
                             IsClosable="True"
                             CloseButtonClick="OnStatusClosed" />
+                        <!-- What comes from a friend: at the top, apart from the notes at the foot. -->
+                        <muxc:InfoBar
+                            x:Name="FriendNotice"
+                            MaxWidth="520"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Margin="12,12,12,0"
+                            IsOpen="False"
+                            IsClosable="True"
+                            CloseButtonClick="OnNoticeClosed" />
+                        <!-- The room this PC is in, beside the page or over it. -->
+                        <Border
+                            x:Name="RoomHost"
+                            Visibility="Collapsed"
+                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            BorderThickness="1,0,0,0" />
                     </Grid>
                 </muxc:NavigationView>
 
@@ -506,6 +545,19 @@
                             <FontIcon Glyph="&#xE772;" FontSize="16" />
                         </Button>
                         <Button
+                            x:Name="TogetherButton"
+                            Width="36"
+                            Height="36"
+                            Padding="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Visibility="Collapsed"
+                            Click="OnTogetherClick"
+                            ToolTipService.ToolTip="Listen together"
+                            AutomationProperties.Name="Listen together">
+                            <FontIcon Glyph="&#xE902;" FontSize="16" />
+                        </Button>
+                        <Button
                             x:Name="MiniButton"
                             Width="36"
                             Height="36"
@@ -650,6 +702,9 @@
             Grid.RowSpan="2"
             Background="Black"
             Visibility="Collapsed" />
+
+        <!-- Reactions of a room rise over everything, a full-screen video too. -->
+        <Canvas x:Name="ReactionLayer" Grid.Row="0" Grid.RowSpan="2" IsHitTestVisible="False" />
 
     </Grid>
 </Window>

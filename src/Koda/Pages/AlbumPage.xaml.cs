@@ -36,7 +36,7 @@ public sealed partial class AlbumPage : Page
     private async void OnCloudSendClick(object sender, RoutedEventArgs e)
     {
         if (_album?.Album is not { } item) return;
-        await CloudSendDialog.ShowAsync(new("album", item.Id, item.Title, item.ArtistLine, item.Artwork?.Url.ToString(), null));
+        await Friends.FriendsUi.SendFromAsync(sender as FrameworkElement, new("album", item.Id, item.Title, item.ArtistLine, item.Artwork?.Url.ToString(), null));
     }
 
     private async void OnCloudOfflineClick(object sender, RoutedEventArgs e)

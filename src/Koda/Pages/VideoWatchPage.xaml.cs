@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Koda.Core.Cloud;
 using Koda.Core.Video;
 using Koda.Helpers;
 using Koda.Playback;
@@ -66,6 +67,8 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         base.OnNavigatedTo(args);
         Player.Changed += OnChanged;
         Player.Tick += OnTick;
+        CloudHost.FriendsChanged += DrawTogether;
+        CloudHost.RoomChanged += DrawTogether;
         Player.Attach(Picture);
         UpNextLoading.Content = Skeletons.Rows(5);
         ApplyLayout();
@@ -79,6 +82,8 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         base.OnNavigatedFrom(args);
         Player.Changed -= OnChanged;
         Player.Tick -= OnTick;
+        CloudHost.FriendsChanged -= DrawTogether;
+        CloudHost.RoomChanged -= DrawTogether;
         _hideTimer.Stop();
         SetCursorHidden(false);
         if (_immersive) SetImmersive(false);
@@ -144,7 +149,10 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         var playLabel = playing ? "Pause" : "Play";
         ToolTipService.SetToolTip(PlayButton, $"{playLabel} (K)");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PlayButton, playLabel);
-        NextButton.IsEnabled = Player.Next is not null;
+        // Following a room, the next one is the room's to know.
+        NextButton.IsEnabled = Player.Next is not null || Player.IsFollowing;
+        DrawQueue();
+        DrawTogether();
         MuteIcon.Glyph = Player.IsMuted ? "" : "";
 
         CaptionsIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
@@ -410,6 +418,62 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         UpNextLoading.Content = null;
         UpNextList.ItemsSource = watch.Related.Videos.Take(24).Select(BuildRow).ToArray();
     }
+
+    // MARK: the queue
+
+    private readonly System.Collections.ObjectModel.ObservableCollection<VideoQueueItem> _queue = [];
+    private bool _draggingQueue;
+
+    private void DrawQueue()
+    {
+        if (_draggingQueue) return;
+        var queue = Player.Queue;
+        QueueSection.Visibility = queue.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        QueueTitle.Text = queue.Count == 1 ? "Queue" : $"Queue · {queue.Count}";
+        QueueList.ItemsSource ??= _queue;
+        if (_queue.SequenceEqual(queue)) return;
+        _queue.Clear();
+        foreach (var item in queue) _queue.Add(item);
+    }
+
+    private void OnClearQueueClick(object sender, RoutedEventArgs e) => Player.ClearQueue();
+
+    private void OnQueueClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is VideoQueueItem item) _ = Player.PlayFromQueueAsync(item.Id);
+    }
+
+    private void OnQueueDragStarting(object sender, DragItemsStartingEventArgs e) => _draggingQueue = true;
+
+    private void OnQueueDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        _draggingQueue = false;
+        if (args.Items.FirstOrDefault() is VideoQueueItem moved && _queue.IndexOf(moved) is var to and >= 0) Player.MoveInQueue(moved.Id, to);
+        DrawQueue();
+    }
+
+    private void OnQueueMenu(UIElement sender, ContextRequestedEventArgs args)
+    {
+        var item = (args.OriginalSource as FrameworkElement)?.DataContext as VideoQueueItem ?? (args.OriginalSource as ListViewItem)?.Content as VideoQueueItem;
+        if (item is null) return;
+        args.Handled = true;
+        var menu = new MenuFlyout();
+        menu.Items.Add(SongMenu.Item("Play now", "\uE768", () => _ = Player.PlayFromQueueAsync(item.Id)));
+        menu.Items.Add(SongMenu.Item("Play next", "\uE8A5", () => Player.MoveInQueue(item.Id, 0)));
+        menu.Items.Add(SongMenu.Item("Remove from queue", "\uE738", () => Player.RemoveFromQueue(item.Id)));
+        if (args.TryGetPosition(QueueList, out var at)) menu.ShowAt(QueueList, at); else menu.ShowAt((FrameworkElement)args.OriginalSource);
+    }
+
+    // MARK: with friends
+
+    private void DrawTogether()
+    {
+        var inRoom = CloudHost.Room is { Room: not null } or { Joining: not null };
+        TogetherButton.Visibility = inRoom || (Friends.FriendsUi.CanSend && Player.Current is { IsLive: false }) ? Visibility.Visible : Visibility.Collapsed;
+        TogetherText.Text = inRoom ? "Room" : "Watch together";
+    }
+
+    private void OnTogetherClick(object sender, RoutedEventArgs e) => Friends.FriendsUi.StartRoom([]);
 
     /// <summary>An Up Next row: a native list row that takes hover, focus and right-click.</summary>
     private Button BuildRow(VideoModel video)
@@ -682,7 +746,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
 
     private void OnNextClick(object sender, RoutedEventArgs e)
     {
-        if (Player.Next is { } next) App.Shell?.OpenVideo(next);
+        _ = Player.NextAsync();
     }
 
     private void OnMuteClick(object sender, RoutedEventArgs e) => Player.IsMuted = !Player.IsMuted;
@@ -708,8 +772,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
     {
         if (Player.Next is { } next)
         {
-            Player.CancelAutoplay();
-            App.Shell?.OpenVideo(next);
+            _ = Player.PlayNextNowAsync();
         }
     }
 
@@ -725,6 +788,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
             send.Click += async (_, _) => await CloudSendDialog.ShowAsync(new("video", current.Id, current.Title,
                 current.Channel?.Name ?? "", current.Thumbnail?.Url.ToString(), current.Duration is { } duration ? (long)(duration * 1000) : null));
             SettingsMenu.Items.Add(send);
+            if (Friends.FriendsUi.CanSend) SettingsMenu.Items.Add(Friends.FriendsUi.SendMenuItem(CloudItem.Of(current)));
         }
         var quality = new MenuFlyoutSubItem { Text = "Quality", Icon = new FontIcon { Glyph = "" } };
         quality.Items.Add(QualityItem("Auto", 0));

@@ -120,6 +120,7 @@
                     </StackPanel>
                 </Grid>
 
+                <ContentPresenter x:Name="ListeningNow" />
                 <controls:ShelvesView x:Name="Shelves" />
                 <ContentPresenter x:Name="SkeletonHost" />
             </StackPanel>

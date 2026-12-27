@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Koda.Core;
+using Koda.Core.Cloud;
 using Koda.Interop;
 using Koda.Playback;
 using Microsoft.UI.Xaml;
@@ -74,6 +75,7 @@ public static class SongMenu
     {
         Song song => song,
         TrackRow row => row.Song,
+        Pages.SharedSongRow row => row.Song,
         Playback.QueueItem queued => queued.Song,
         CardItem { Item: MusicItem.SongRecord s } => s.Value,
         _ => null,
@@ -99,6 +101,7 @@ public static class SongMenu
             }
         }));
         menu.Items.Add(Item("Send to Device…", "\uE8B6", () => _ = Pages.CloudSendDialog.ShowAsync(Services.CloudHost.ItemFor(song))));
+        if (Friends.FriendsUi.CanSend) menu.Items.Add(Friends.FriendsUi.SendMenuItem(CloudItem.Of(song)));
         menu.Items.Add(SuggestLessItem(song));
         if (extra is not null)
         {
@@ -198,12 +201,22 @@ public static class SongMenu
         submenu.Items.Add(Item(songs.Count == 1 ? "New playlist…" : "New playlist…", "\uE710",
             () => _ = Dialogs.CreatePlaylistAsync(songs)));
         var playlists = App.Library.UserPlaylists;
-        if (playlists.Length == 0)
+        var shared = Friends.FriendsUi.State.Playlists;
+        if (playlists.Length + shared.Count == 0)
         {
             return submenu;
         }
 
         submenu.Items.Add(new MenuFlyoutSeparator());
+        foreach (var playlist in shared)
+        {
+            submenu.Items.Add(Item(playlist.Name, "\uE902", () =>
+            {
+                Friends.SharedPlaylistModel.For(playlist.Id)?.Add(songs);
+                App.Shell?.Note($"Added to {playlist.Name}, for everyone in it.");
+            }));
+        }
+
         foreach (var playlist in playlists)
         {
             var known = playlist.Songs.Select(x => x.Id).ToHashSet();

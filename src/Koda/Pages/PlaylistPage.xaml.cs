@@ -43,7 +43,7 @@ public sealed partial class PlaylistPage : Page
     private async void OnCloudSendClick(object sender, RoutedEventArgs e)
     {
         if (_playlist?.Playlist is not { } item) return;
-        await CloudSendDialog.ShowAsync(new("playlist", item.Id, item.Title, item.Subtitle ?? "", item.Artwork?.Url.ToString(), null));
+        await Friends.FriendsUi.SendFromAsync(sender as FrameworkElement, new("playlist", item.Id, item.Title, item.Subtitle ?? "", item.Artwork?.Url.ToString(), null));
     }
 
     private async void OnCloudOfflineClick(object sender, RoutedEventArgs e)

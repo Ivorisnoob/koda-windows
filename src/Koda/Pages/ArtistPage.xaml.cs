@@ -33,7 +33,7 @@ public sealed partial class ArtistPage : Page
     private async void OnCloudSendClick(object sender, RoutedEventArgs e)
     {
         if (_artist?.Artist is not { } artist) return;
-        await CloudSendDialog.ShowAsync(new("artist", artist.Id, artist.Name, artist.Subtitle ?? "", artist.Artwork?.Url.ToString(), null));
+        await Friends.FriendsUi.SendFromAsync(sender as FrameworkElement, new("artist", artist.Id, artist.Name, artist.Subtitle ?? "", artist.Artwork?.Url.ToString(), null));
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs args)

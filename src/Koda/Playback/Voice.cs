@@ -36,6 +36,7 @@ internal sealed class Voice : IDisposable
     private double _pendingPosition;
     /// <summary>The level asked for; held at silence until the media opens at its start position.</summary>
     private double _gain;
+    private double _rate = 1;
     private bool _disposed;
 
     /// <summary>The song reached its end.</summary>
@@ -150,6 +151,32 @@ internal sealed class Voice : IDisposable
                     _player.Volume = _gain;
                 }
             }
+        }
+    }
+
+    /// <summary>How fast it plays; the pitch stays.</summary>
+    public double Rate
+    {
+        set
+        {
+            lock (_gate)
+            {
+                if (_disposed || _rate == value) return;
+                _rate = value;
+                if (_opened) ApplyRate();
+            }
+        }
+    }
+
+    private void ApplyRate()
+    {
+        try
+        {
+            _player.PlaybackSession.PlaybackRate = _rate;
+        }
+        catch (Exception)
+        {
+            // A source that refuses a rate still plays at 1x.
         }
     }
 
@@ -359,6 +386,7 @@ internal sealed class Voice : IDisposable
 
             _opened = true;
             sender.Volume = _gain;
+            if (_rate != 1) ApplyRate();
             if (_wantsPlay)
             {
                 sender.Play();

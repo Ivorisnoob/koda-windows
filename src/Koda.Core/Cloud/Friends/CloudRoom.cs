@@ -170,6 +170,8 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
     private IRoomDeck? _active;
     private CancellationTokenSource? _running, _saying;
     private bool _isStepping;
+    /// <summary>What wouldn't play here is loaded once more, wherever the player still stands.</summary>
+    private bool _loadsAgain;
     private RoomPace _pace = new();
     private TimeSpan _loadedAt = TimeSpan.MinValue;
     /// <summary>
@@ -243,7 +245,7 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
         _pace = new();
         _learning = null;
         _loadedAt = TimeSpan.MinValue;
-        IsHeld = IsOnlyHere = false;
+        IsHeld = IsOnlyHere = _loadsAgain = false;
         Unplayable = null;
         if (role != RoomRole.Hosting || was is null) _active = null;
         if (role is null || was is null) Unread = 0;
@@ -320,7 +322,8 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
         var deck = _active ?? (room.IsWatching ? films : songs);
         var asked = Clock();
         var now = deck.Now;
-        if (now is not null && deck.HasFailed && now.Row.Item.Id == current?.Item.Id)
+        if (_loadsAgain) now = null;
+        else if (now is not null && deck.HasFailed && now.Row.Item.Id == current?.Item.Id)
         {
             Unplayable = now.Row.Item.Id;
             Changed?.Invoke();
@@ -346,6 +349,7 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
         });
         // Left, or paused here, while it was asked.
         if (answer is null || !IsFollowing || IsHeld || Room?.Id != room.Id) return false;
+        _loadsAgain = false;
         if (_active is null && now is not null) _active = deck;
         // The answer is for the moment it was asked.
         var late = (Clock() - asked).TotalSeconds;
@@ -434,6 +438,7 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
         if (!IsFollowing) return;
         IsHeld = false;
         Unplayable = null;
+        _loadsAgain = _active?.HasFailed == true;
         _loadedAt = TimeSpan.MinValue;
         Changed?.Invoke();
         if (RunsByItself) _ = StepAsync();
@@ -581,7 +586,8 @@ internal sealed class CloudRoom(IRoomLink link, IRoomDeck songs, IRoomDeck films
     {
         if (Role != RoomRole.Hosting) return;
         // The one that plays is the room's; a paused one only while nothing else took over.
-        if (Playing is { } playing) _active = playing;
+        if (films.IsLive) _active = films;
+        else if (Playing is { } playing) _active = playing;
         if (_said?.Covers(WhatPlays()) == true) return;
         SaySoon();
         Changed?.Invoke();

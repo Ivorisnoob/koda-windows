@@ -26,6 +26,8 @@ internal static class Notifications
     private const string SongGroup = "playback";
     private const string FaultTag = "playback-fault";
     private const string FaultGroup = "playback";
+    private const string FriendsGroup = "friends";
+    private const string FriendsAction = "friends:";
 
     private static DispatcherQueue? _dispatcher;
     private static MainWindow? _shell;
@@ -148,6 +150,60 @@ internal static class Notifications
         }
     }
 
+    /// <summary>Something from a friend while another window is in front. Its place travels in the
+    /// action, with the profile it came for.</summary>
+    public static void FromFriend(Friends.FriendsNotice notice, Guid profile)
+    {
+        if (!_registered || !Settings.Current.ShowsFriendNotifications)
+        {
+            return;
+        }
+
+        try
+        {
+            // The notification itself never joins a room: that is what its button is for.
+            var opens = notice.Place.Kind == "join" ? new Friends.FriendsPlace("friends") : notice.Place;
+            var builder = new AppNotificationBuilder()
+                .AddArgument("action", $"{FriendsAction}{profile}|{opens}")
+                .AddText(notice.Title)
+                .SetTag(Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(notice.Key)))[..16])
+                .SetGroup(FriendsGroup);
+            if (notice.Text.Length > 0)
+            {
+                builder.AddText(notice.Text);
+            }
+
+            if (notice.Place != opens)
+            {
+                builder.AddButton(new AppNotificationButton(notice.Action).AddArgument("action", $"{FriendsAction}{profile}|{notice.Place}"));
+            }
+
+            AppNotificationManager.Default.Show(builder.BuildNotification());
+        }
+        catch (Exception error)
+        {
+            System.Diagnostics.Debug.WriteLine($"friend notification failed: {error.Message}");
+        }
+    }
+
+    /// <summary>Those still in Notification Center go once Friends has been opened.</summary>
+    public static async void ClearFriends()
+    {
+        if (!_registered)
+        {
+            return;
+        }
+
+        try
+        {
+            await AppNotificationManager.Default.RemoveByGroupAsync(FriendsGroup);
+        }
+        catch (Exception error)
+        {
+            System.Diagnostics.Debug.WriteLine($"friend notifications couldn't be cleared: {error.Message}");
+        }
+    }
+
     /// <summary>The cover as a file under the data folder, fetched once per picture; null when it
     /// can't be had, and the toast goes without.</summary>
     private static async System.Threading.Tasks.Task<Uri?> LocalArtAsync(Uri? remote)
@@ -233,6 +289,9 @@ internal static class Notifications
     {
         switch (action)
         {
+            case not null when action.StartsWith(FriendsAction, StringComparison.Ordinal) && action[FriendsAction.Length..].Split('|', 2) is [var profile, var place]:
+                shell.OpenFriendsPlace(profile, place);
+                break;
             case "previous":
                 _ = PlaybackService.Instance.PreviousAsync();
                 break;

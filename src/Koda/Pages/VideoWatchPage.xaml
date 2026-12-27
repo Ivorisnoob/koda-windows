@@ -236,6 +236,12 @@
                                 <FontIcon Glyph="&#xE8E0;" FontSize="14" />
                             </ToggleButton>
                         </StackPanel>
+                        <Button x:Name="TogetherButton" VerticalAlignment="Center" Visibility="Collapsed" Click="OnTogetherClick" AutomationProperties.Name="Watch together" ToolTipService.ToolTip="Watch this with friends, everyone at the same moment">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE902;" FontSize="14" />
+                                <TextBlock x:Name="TogetherText" Text="Watch together" />
+                            </StackPanel>
+                        </Button>
                         <DropDownButton VerticalAlignment="Center" AutomationProperties.Name="Share">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE72D;" FontSize="14" />
@@ -279,6 +285,45 @@
 
                 <!-- Up Next: beside the player, or under the details when there's no room. -->
                 <StackPanel x:Name="UpNext" Grid.Column="1" Grid.RowSpan="2" Spacing="4">
+                    <!-- What the listener lined up plays before what YouTube picks. -->
+                    <StackPanel x:Name="QueueSection" Visibility="Collapsed" Margin="0,0,0,12">
+                        <Grid>
+                            <TextBlock x:Name="QueueTitle" Text="Queue" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                            <HyperlinkButton Content="Clear" HorizontalAlignment="Right" Click="OnClearQueueClick" AutomationProperties.Name="Clear the queue" />
+                        </Grid>
+                        <ListView
+                            x:Name="QueueList"
+                            MaxHeight="360"
+                            SelectionMode="None"
+                            IsItemClickEnabled="True"
+                            CanDragItems="True"
+                            CanReorderItems="True"
+                            AllowDrop="True"
+                            ItemClick="OnQueueClick"
+                            ContextRequested="OnQueueMenu"
+                            DragItemsStarting="OnQueueDragStarting"
+                            DragItemsCompleted="OnQueueDragCompleted"
+                            ItemContainerStyle="{StaticResource CatalogRowStyle}"
+                            AutomationProperties.Name="Queue">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Height="58" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="80" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="80" Height="45" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                            <Image helpers:VideoArt.Quick="{Binding Video}" Stretch="UniformToFill" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="{Binding Video.Title}" Style="{ThemeResource BodyTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                            <TextBlock Text="{Binding Video.Channel.Name}" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
                     <TextBlock Text="Up Next" Style="{ThemeResource BodyStrongTextBlockStyle}" Margin="0,0,0,4" />
                     <ContentControl x:Name="UpNextLoading" HorizontalContentAlignment="Stretch" IsTabStop="False" />
                     <ItemsControl x:Name="UpNextList" />

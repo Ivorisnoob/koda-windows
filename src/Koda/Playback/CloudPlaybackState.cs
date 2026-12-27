@@ -1,4 +1,5 @@
 using Koda.Core;
+using Koda.Core.Cloud;
 using Windows.Media.Playback;
 
 namespace Koda.Playback;
@@ -55,6 +56,8 @@ public sealed partial class PlaybackService
         CancellationToken ct)
     {
         if (queue.Current is not { } current || playing && !EnsureOutput()) return false;
+        // Another device's queue comes here: this one goes its own way.
+        Asks(new RoomAsk.Replace());
 
         // The music on this PC continues until the remote stream is resolved.
         var priorGeneration = _generation;

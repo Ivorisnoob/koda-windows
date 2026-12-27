@@ -91,9 +91,10 @@ internal static class FriendsText
         return count == 1 ? $"1 {unit}" : $"{count} {unit}s";
     }
 
-    /// <summary>"just now", "5 minutes ago", "yesterday", "3 days ago".</summary>
-    public static string Ago(DateTimeOffset when, DateTimeOffset now)
+    /// <summary>"just now", "5 minutes ago", "yesterday", "3 days ago"; nothing when it isn't known.</summary>
+    public static string Ago(DateTimeOffset? then, DateTimeOffset now)
     {
+        if (then is not { } when) return "";
         var past = now - when;
         if (past.TotalMinutes < 1) return "just now";
         if (past.TotalHours < 1) return Some((int)past.TotalMinutes, "minute");

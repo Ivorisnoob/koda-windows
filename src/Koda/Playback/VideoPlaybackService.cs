@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Koda.Core;
+using Koda.Core.Cloud;
 using Koda.Core.Video;
 using Koda.Core.Video.Streaming;
 using Koda.Helpers;
@@ -35,7 +36,7 @@ namespace Koda.Playback;
 /// inside the playing source, and expired links and dropped connections are mended under it.
 /// What reaches this class is only what can't be mended there.
 /// </summary>
-public sealed class VideoPlaybackService
+public sealed partial class VideoPlaybackService
 {
     public static VideoPlaybackService Instance { get; } = new();
 
@@ -190,7 +191,8 @@ public sealed class VideoPlaybackService
     /// <summary>The seconds left before Up Next starts by itself; 0 when no countdown is running.</summary>
     public int AutoplaySeconds => _autoplaySeconds;
 
-    public Video? Next => Watch?.Next;
+    /// <summary>What plays after this one: the listener's queue, else YouTube's pick.</summary>
+    public Video? Next => _videoQueue.Count > 0 ? _videoQueue[0].Video : IsFollowing ? null : Watch?.Next;
 
     /// <summary>SponsorBlock's marks for this video, for the scrubber; empty when off or none.</summary>
     public IReadOnlyList<SkipSegment> SkipSegments => App.Settings.SkipsSponsors ? _segments : [];
@@ -253,6 +255,9 @@ public sealed class VideoPlaybackService
     /// <summary>Raised about twice a second while a video is loaded, for the scrubber.</summary>
     public event Action? Tick;
 
+    /// <summary>The video went to another place.</summary>
+    internal event Action? Sought;
+
     /// <summary>A video finished; the watch page shows its end screen.</summary>
     public event Action? Ended;
 
@@ -282,6 +287,14 @@ public sealed class VideoPlaybackService
 
     public async Task PlayAsync(Video video, double? startAt = null)
     {
+        // The page of the video a room watches asks for nothing new.
+        if (IsFollowing && Current?.Id == video.Id && !_byRoom)
+        {
+            if (startAt is { } place) Seek(place);
+            return;
+        }
+
+        if (AsksToStart(video, startAt)) return;
         if (Current?.Id == video.Id && _player.Source is not null && Error is null)
         {
             if (startAt is { } position) Seek(position);
@@ -291,7 +304,10 @@ public sealed class VideoPlaybackService
             return;
         }
 
+        _endedInRoom = false;
         Current = video;
+        if (_occurrence.Video != video.Id) _occurrence = (Guid.NewGuid(), video.Id);
+        _videoQueue.RemoveAll(item => item.Video.Id == video.Id);
         _vp9Failed = false;
         _pinned = false;
         _lostConnection = false;
@@ -312,7 +328,7 @@ public sealed class VideoPlaybackService
         Quality = App.Settings.VideoQuality;
         CancelAutoplay();
         _musicPausedForVideo |= PlaybackService.Instance.IsPlaying;
-        PlaybackService.Instance.Pause();
+        PlaybackService.Instance.PauseForVideo();
         Changed?.Invoke();
         await OpenAsync(video, startAt ?? App.Library.ProgressOf(video.Id)?.ResumeAt ?? 0, Quality, record: true);
     }
@@ -381,7 +397,8 @@ public sealed class VideoPlaybackService
     {
         var last = _lastTickPosition;
         _lastTickPosition = position;
-        if (!App.Settings.SkipsSponsors || _segments.Length == 0 || !IsPlaying) return;
+        // Everyone in a room sees the same: only its host's player skips.
+        if (!App.Settings.SkipsSponsors || _segments.Length == 0 || !IsPlaying || IsFollowing) return;
         if (position < last || position - last > 2) return;
         var segment = _segments.FirstOrDefault(s => last <= s.Start + 0.05 && position >= s.Start && position < s.End - 0.5);
         if (segment is null) return;
@@ -563,6 +580,8 @@ public sealed class VideoPlaybackService
             // A source that refuses a rate still plays at 1x.
         }
 
+        KeepUp();
+
         // Opened paused, the player still reads zero: put it where the video is.
         // The same goes for a seek made while it was opening.
         if (!_shouldPlay || Math.Abs(_pendingPosition - _openedAt) > 0.5) Seek(_pendingPosition, precise: true);
@@ -661,12 +680,15 @@ public sealed class VideoPlaybackService
     private void OnEnded()
     {
         if (_source is null || (_waitingFor is { } at && at < _duration - 1)) return; // a seek away from the end got in first
-        _shouldPlay = false;
+        // The room moves on by itself: stopped here, it would only be told to play from the top.
+        _endedInRoom = IsFollowing;
+        _shouldPlay = _endedInRoom;
         UpdateSmoothMotion();
         SaveProgress(force: true);
         Ended?.Invoke();
         Changed?.Invoke();
-        if (App.Settings.AutoplaysVideos && Watch?.Next is not null) BeginAutoplay();
+        // A queue plays on even with Autoplay off: it is what the listener lined up.
+        if (!IsFollowing && Next is not null && (App.Settings.AutoplaysVideos || _videoQueue.Count > 0)) BeginAutoplay();
     }
 
     private void OnFailed(MediaPlayerFailedEventArgs args)
@@ -735,6 +757,7 @@ public sealed class VideoPlaybackService
 
     public void TogglePlay()
     {
+        if (Asks(IsPlaying ? new RoomAsk.Pause() : new RoomAsk.Play())) return;
         VideoTrace.Write($"toggle loading={IsLoading} source={_player.Source is not null} {Snapshot()}");
         if (!HasVideo || _player.Source is null) return;
         if (IsPlaying)
@@ -746,7 +769,8 @@ public sealed class VideoPlaybackService
         else
         {
             _musicPausedForVideo |= PlaybackService.Instance.IsPlaying;
-            PlaybackService.Instance.Pause();
+            PlaybackService.Instance.PauseForVideo();
+            CancelAutoplay();
             _shouldPlay = true;
             PlayCore();
         }
@@ -762,7 +786,7 @@ public sealed class VideoPlaybackService
     /// </summary>
     public void Seek(double seconds, bool precise = false)
     {
-        if (!HasVideo) return;
+        if (!HasVideo || Asks(new RoomAsk.Seek(seconds))) return;
         _smooth.Reset();
         var duration = Duration;
         var position = Math.Max(0, duration > 0 ? Math.Min(seconds, duration) : seconds);
@@ -770,6 +794,7 @@ public sealed class VideoPlaybackService
         if (IsLoading)
         {
             // Not open yet: the place is taken when it is.
+            _keepUpSince = null;
             _pendingPosition = position;
             _waitingFor = position;
             return;
@@ -777,27 +802,35 @@ public sealed class VideoPlaybackService
 
         if (_source is not { } source) return;
         if (!precise && Math.Abs(position - Position) > 15) position = source.NearestKeyframe(position);
+        _endedInRoom = false;
         WaitForPicture(position);
         _soughtPaused = _shouldPlay ? null : position;
         if (_shouldPlay) _player.Play();
         _player.PlaybackSession.Position = TimeSpan.FromSeconds(position);
         _lastSavedPosition = -1;
         Tick?.Invoke();
+        Sought?.Invoke();
     }
 
     public void Skip(double seconds) => Seek(Position + seconds, precise: true);
 
     public async Task NextAsync()
     {
-        if (Watch?.Next is { } next)
-        {
-            CancelAutoplay();
-            await PlayAsync(next);
-        }
+        if (Asks(new RoomAsk.Next())) return;
+        if (Next is not { } next) return;
+        CancelAutoplay();
+        if (_videoQueue.Count > 0) await PlayFromQueueAsync(_videoQueue[0].Id);
+        else await PlayAsync(next);
     }
 
     public void SetSpeed(double speed)
     {
+        if (IsInRoom && speed != 1)
+        {
+            App.Shell?.Note("Videos play at normal speed while you watch together");
+            return;
+        }
+
         Speed = speed is 0.5 or 0.75 or 1 or 1.25 or 1.5 or 1.75 or 2 ? speed : 1;
         UpdateSmoothMotion();
         try
@@ -831,6 +864,9 @@ public sealed class VideoPlaybackService
 
         // A lost connection says nothing against the links or the session.
         if (!_lostConnection) await EngineHost.Music.VideoStreamFailedAsync(video.Id);
+        if (Current?.Id != video.Id) return;
+        // The room says where it is by now, and it is opened there.
+        if (Asks(new RoomAsk.Play())) return;
         _lostConnection = false;
         _recoverAttempts = 0;
         await OpenAsync(video, _source is null ? _pendingPosition : Position, Quality, record: false);
@@ -1146,7 +1182,7 @@ public sealed class VideoPlaybackService
     /// <summary>Near the end, Up Next's links are fetched, so it starts without the wait.</summary>
     private void PrepareNext()
     {
-        if (!App.Settings.AutoplaysVideos || Watch?.Next is not { } next || _preparedNext == next.Id
+        if ((!App.Settings.AutoplaysVideos && _videoQueue.Count == 0) || Next is not { } next || _preparedNext == next.Id
             || _duration <= 0 || _duration - Position > 30)
         {
             return;
@@ -1195,6 +1231,9 @@ public sealed class VideoPlaybackService
     /// <summary>Stops and clears the video, for closing it from the bar.</summary>
     public void Stop()
     {
+        Asks(new RoomAsk.Close());
+        _keepUpSince = null;
+        _videoQueue.Clear();
         _smooth.NewSource();
         _generation++;
         SaveProgress(force: true);
@@ -1216,7 +1255,8 @@ public sealed class VideoPlaybackService
         if (_musicPausedForVideo)
         {
             _musicPausedForVideo = false;
-            PlaybackService.Instance.Play();
+            // Out of a room's video the songs wait: the room may go back to them itself.
+            if (!IsFollowing) PlaybackService.Instance.Play();
         }
 
         Changed?.Invoke();
