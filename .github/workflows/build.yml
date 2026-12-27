@@ -179,7 +179,7 @@ jobs:
           try {
             Start-Sleep -Seconds 2
             $koda = Start-Process -FilePath (Join-Path $app 'Koda.exe') -PassThru
-            if (-not $koda.WaitForExit(330000)) { Stop-Process -Id $koda.Id -Force }
+            if (-not $koda.WaitForExit(330000)) { Stop-Process -Id $koda.Id -Force -ErrorAction SilentlyContinue }
             Get-Content (Join-Path $shots 'check.txt') -ErrorAction SilentlyContinue
             Get-Content (Join-Path $env:KODA_DATA 'crash.txt') -ErrorAction SilentlyContinue
             foreach ($shot in Get-ChildItem $shots -Filter *.jpg) {

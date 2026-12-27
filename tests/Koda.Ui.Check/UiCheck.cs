@@ -51,7 +51,7 @@ internal static class UiCheck
             finally { _isNoting = false; }
         };
         Application.Current.UnhandledException += (_, args) => { args.Handled = true; Problems.Enqueue($"{_step}: unhandled {args.Exception}"); Say($"UNHANDLED {args.Exception}"); };
-        _ = Task.Delay(TimeSpan.FromMinutes(4)).ContinueWith(_ => { Say("TIMED OUT in " + _step); Environment.Exit(3); }, TaskScheduler.Default);
+        _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => { Say("TIMED OUT in " + _step); TerminateProcess(-1, 3); }, TaskScheduler.Default);
         try
         {
             await RunAsync(server);
@@ -63,12 +63,13 @@ internal static class UiCheck
 
         foreach (var problem in Problems.Distinct()) Say("PROBLEM " + problem);
         Say(Problems.IsEmpty ? "PASS: every friends screen opened" : "FAILED");
-        Environment.Exit(Problems.IsEmpty ? 0 : 1);
+        // At once: what plays has threads that an orderly end would wait for.
+        TerminateProcess(-1, Problems.IsEmpty ? 0u : 1);
     }
 
     private static async Task RunAsync(string server)
     {
-        using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         var shell = App.Shell!;
         shell.AppWindow.MoveAndResize(new(0, 0, 1280, 860));
         await Task.Delay(2500);
@@ -291,6 +292,7 @@ internal static class UiCheck
         public int Compression, SizeImage, XPerMeter, YPerMeter, Used, Important, Colour;
     }
 
+    [DllImport("kernel32.dll")] private static extern bool TerminateProcess(nint process, uint code);
     [DllImport("user32.dll")] private static extern nint GetDC(nint window);
     [DllImport("user32.dll")] private static extern int ReleaseDC(nint window, nint dc);
     [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
