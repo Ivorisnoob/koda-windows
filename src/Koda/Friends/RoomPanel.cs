@@ -59,7 +59,7 @@ internal sealed class RoomPanel : Grid
 
     public RoomPanel()
     {
-        Background = Kit.Brush("SolidBackgroundFillColorBaseBrush");
+        Style = Kit.Ground("SolidBackgroundFillColorBaseBrush", "Grid");
         AutomationProperties.SetName(this, "Room");
         AutomationProperties.SetHeadingLevel(_title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
 
@@ -80,7 +80,7 @@ internal sealed class RoomPanel : Grid
         _stateButton = Kit.Button("Rejoin", null, () => CloudHost.Room?.Rejoin(), accent: true);
         _stateButton.HorizontalAlignment = HorizontalAlignment.Left;
         _state = Kit.Stack(8, _stateText, _stateButton);
-        _state.Background = Kit.Brush("SubtleFillColorSecondaryBrush");
+        _state.Style = Kit.Ground("SubtleFillColorSecondaryBrush", "StackPanel");
         _state.CornerRadius = new CornerRadius(8);
         _state.Padding = new Thickness(12, 10, 12, 10);
         _state.Margin = new Thickness(16, 0, 16, 8);
@@ -261,7 +261,7 @@ internal sealed class RoomPanel : Grid
         }
 
         if (here.IsHosting)
-            Person(new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(22), Background = Kit.Brush("SubtleFillColorSecondaryBrush"), Child = Kit.Icon("\uE710", 16) }, "Invite", null,
+            Person(new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(22), Style = Kit.Ground("SubtleFillColorSecondaryBrush"), Child = Kit.Icon("\uE710", 16) }, "Invite", null,
                 () => _ = FriendDialogs.InviteToRoomAsync());
     }
 
@@ -418,7 +418,7 @@ internal sealed class RoomPanel : Grid
         words.IsTextSelectionEnabled = true;
         var bubble = new Border
         {
-            Background = Kit.Brush(isMine ? "AccentFillColorDefaultBrush" : "SubtleFillColorSecondaryBrush"), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 7, 12, 8),
+            Style = Kit.Ground(isMine ? "AccentFillColorDefaultBrush" : "SubtleFillColorSecondaryBrush"), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 7, 12, 8),
             MaxWidth = 250, HorizontalAlignment = isMine ? HorizontalAlignment.Right : HorizontalAlignment.Left, Child = words,
         };
         var line = Kit.Stack(3, isMine || continues ? null : Kit.Row(6, face.Draw(20), Kit.Caption(face.FirstName, 1)), bubble);

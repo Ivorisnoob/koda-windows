@@ -181,9 +181,27 @@ internal static class UiCheck
         await Step("settings", () => shell.NavigateRoot(typeof(SettingsPage), null, "settings"), 2000);
         App.Settings.Update(settings => settings.Theme = Theme.Dark);
         ShellChrome.ApplyTheme();
+        var name = FriendsUi.State.Friends[0].Name;
         await Step("a friend, dark", () => FriendsUi.OpenFriend(id));
+        Need(Ink(name) is > 200, "a page made while Koda is dark has light text");
+        await Step("friends, dark", () => FriendsUi.Go(new("friends")));
+        await Step("your card, dark", () => Navigator.Go(typeof(MyCardPage)), 2000);
         await Step("add a friend, dark", () => _ = FriendDialogs.AddFriendAsync(), 2500);
+        Need(Dialog()?.ActualTheme == ElementTheme.Dark, "a dialog is dark with the window");
+        Need(Scan()?.StartsWith(link.Split('?')[0] + "?", StringComparison.Ordinal) == true, "the code can be scanned in the dark too");
         await Close();
+        await Do("room_start", new() { ["title"] = "Friday", ["item"] = null, ["invite"] = new JsonArray(id), ["open_control"] = true });
+        await Do("room_chat", new() { ["text"] = "hello in here" });
+        await Step("a room, dark", () => shell.ShowRoom(true), 2000);
+        CloudHost.Room!.Leave(endingForAll: true);
+        await Until(() => FriendsUi.State.Room is null, "that room ends");
+        await Step("a friend, about to turn light", () => FriendsUi.OpenFriend(id));
+        await Step("a friend, turned light", () =>
+        {
+            App.Settings.Update(settings => settings.Theme = Theme.Light);
+            ShellChrome.ApplyTheme();
+        });
+        Need(Ink(name) is < 60, "a page already open turns with the setting");
         _step = "removing the friend";
         await Do("remove_friend", new() { ["account_id"] = id, ["block"] = false });
         await Step("friends, removed", () => FriendsUi.Go(new("friends")));
@@ -229,6 +247,20 @@ internal static class UiCheck
         if (from is TextBlock { Text: var words } && words.Contains(text)) return true;
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(from); i++) if (Shows(text, VisualTreeHelper.GetChild(from, i))) return true;
         return false;
+    }
+
+    /// <summary>How light the biggest text with these words is drawn, 0 to 255.</summary>
+    private static double? Ink(string text)
+    {
+        TextBlock? largest = null;
+        void Look(DependencyObject from)
+        {
+            if (from is TextBlock { ActualWidth: > 0 } block && block.Text == text && block.FontSize > (largest?.FontSize ?? 0)) largest = block;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(from); i++) Look(VisualTreeHelper.GetChild(from, i));
+        }
+
+        Look(App.Shell!.Content);
+        return largest?.Foreground is SolidColorBrush { Color: var colour } ? (colour.R + colour.G + colour.B) / 3.0 : null;
     }
 
     // MARK: Dialogs

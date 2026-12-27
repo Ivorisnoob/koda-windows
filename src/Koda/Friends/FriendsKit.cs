@@ -16,11 +16,31 @@ namespace Koda.Friends;
 internal static class Kit
 {
     internal static T Res<T>(string key) => (T)Application.Current.Resources[key];
-    internal static Brush Brush(string key) => Res<Brush>(key);
+
+    private static readonly Dictionary<string, Style> Painted = [];
+
+    /// <summary>
+    /// A style that colours an element from the theme it is shown in. A brush read from the app's
+    /// resources is Windows' own light or dark one, which is the wrong one when Koda is set to
+    /// the other, and it stays that way when the setting changes; a style's theme resource follows.
+    /// </summary>
+    internal static Style Paint(string target, string? basedOn, params (string Property, string Key)[] colours)
+    {
+        var name = $"{target} {basedOn} {string.Join(' ', colours.Select(colour => colour.Property + colour.Key))}";
+        if (Painted.TryGetValue(name, out var known)) return known;
+        var style = (Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+            $"<Style xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" TargetType=\"{target}\">"
+            + string.Concat(colours.Select(colour => $"<Setter Property=\"{colour.Property}\" Value=\"{{ThemeResource {colour.Key}}}\" />")) + "</Style>");
+        if (basedOn is not null) style.BasedOn = Res<Style>(basedOn);
+        return Painted[name] = style;
+    }
+
+    internal static Style TextStyle(string style, string brush) => Paint("TextBlock", style, ("Foreground", brush));
+    internal static Style Ground(string brush, string target = "Border") => Paint(target, null, ("Background", brush));
 
     internal static TextBlock Text(string text, string style = "BodyTextBlockStyle", string? brush = null, int lines = 0) => new()
     {
-        Text = text, Style = Res<Style>(style), Foreground = Brush(brush ?? "TextFillColorPrimaryBrush"),
+        Text = text, Style = TextStyle(style, brush ?? "TextFillColorPrimaryBrush"),
         TextWrapping = lines == 1 ? TextWrapping.NoWrap : TextWrapping.Wrap, MaxLines = lines,
         TextTrimming = lines == 0 ? TextTrimming.None : TextTrimming.CharacterEllipsis,
     };
@@ -68,11 +88,11 @@ internal static class Kit
 
     internal static Border Card(UIElement child, double padding = 16) => new()
     {
-        Background = Brush("CardBackgroundFillColorDefaultBrush"), BorderBrush = Brush("CardStrokeColorDefaultBrush"),
+        Style = Paint("Border", null, ("Background", "CardBackgroundFillColorDefaultBrush"), ("BorderBrush", "CardStrokeColorDefaultBrush")),
         BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(padding), Child = child,
     };
 
-    internal static Border Divider() => new() { Height = 1, Background = Brush("DividerStrokeColorDefaultBrush") };
+    internal static Border Divider() => new() { Height = 1, Style = Ground("DividerStrokeColorDefaultBrush") };
 
     internal static Button Button(string text, string? glyph, Action click, bool accent = false)
     {
@@ -113,8 +133,7 @@ internal static class Kit
         };
         if (card)
         {
-            button.Background = Brush("CardBackgroundFillColorDefaultBrush");
-            button.BorderBrush = Brush("CardStrokeColorDefaultBrush");
+            button.Style = Paint("Button", "DefaultButtonStyle", ("Background", "CardBackgroundFillColorDefaultBrush"), ("BorderBrush", "CardStrokeColorDefaultBrush"));
         }
         else
         {
@@ -131,11 +150,11 @@ internal static class Kit
     internal static Grid TextRow(FrameworkElement? before, string title, string? detail, FrameworkElement? after = null) => Columns(14,
         (null, before), (1, Stack(1, Text(title, lines: 1), detail is { Length: > 0 } ? Caption(detail, lines: 2) : null)), (null, after));
 
-    internal static FontIcon Icon(string glyph, double size = 16, string brush = "TextFillColorSecondaryBrush") => new() { Glyph = glyph, FontSize = size, Foreground = Brush(brush) };
+    internal static FontIcon Icon(string glyph, double size = 16, string brush = "TextFillColorSecondaryBrush") => new() { Glyph = glyph, FontSize = size, Style = Paint("FontIcon", null, ("Foreground", brush)) };
 
     internal static Border Tile(string glyph) => new()
     {
-        Width = 40, Height = 40, CornerRadius = new CornerRadius(8), Background = Brush("SubtleFillColorSecondaryBrush"),
+        Width = 40, Height = 40, CornerRadius = new CornerRadius(8), Style = Ground("SubtleFillColorSecondaryBrush"),
         Child = Icon(glyph, 18, "AccentTextFillColorPrimaryBrush"),
     };
 
@@ -267,7 +286,7 @@ internal static class Items
         return new Border
         {
             Width = size, Height = size, CornerRadius = new CornerRadius(item.Kind == "artist" ? size / 2 : radius),
-            Background = Kit.Brush("SubtleFillColorSecondaryBrush"), Child = grid,
+            Style = Kit.Ground("SubtleFillColorSecondaryBrush"), Child = grid,
         };
     }
 
