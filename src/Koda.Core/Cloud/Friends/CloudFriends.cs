@@ -380,6 +380,14 @@ internal sealed class CloudFriends : IRoomLink, IDisposable
         var plays = await Task.Run(_host.AllPlays);
         var songs = BlendSample.Picks(plays, DateTimeOffset.UtcNow, _host.IsHidden)
             .Select(pick => (JsonNode?)new JsonObject { ["item"] = CloudItem.Of(pick.Song).Write(), ["plays"] = pick.Plays });
-        await SayAsync("blend_sample", new() { ["songs"] = new JsonArray([.. songs]) });
+        JsonNode?[] picked = [.. songs];
+        if (picked.Length == 0)
+        {
+            // Nothing played yet: said now, it would count for the whole week. Looked at again later.
+            foreach (var blend in waiting) _sampled.Remove($"{blend.Id}:{blend.Week}");
+            return;
+        }
+
+        await SayAsync("blend_sample", new() { ["songs"] = new JsonArray(picked) });
     }
 }

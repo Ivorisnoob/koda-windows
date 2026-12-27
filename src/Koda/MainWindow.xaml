@@ -36,7 +36,7 @@
                     <ColumnDefinition x:Name="RightInset" Width="0" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4" Margin="4,0,0,0">
+                <StackPanel x:Name="TitleBarLeft" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4" Margin="4,0,0,0">
                     <Button
                         x:Name="BackButton"
                         Width="32"
@@ -325,15 +325,20 @@
                             IsClosable="True"
                             CloseButtonClick="OnStatusClosed" />
                         <!-- What comes from a friend: at the top, apart from the notes at the foot. -->
-                        <muxc:InfoBar
-                            x:Name="FriendNotice"
+                        <!-- On a ground of its own: the bar's is see-through, and the page's title would show in it. -->
+                        <Border
                             MaxWidth="520"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Top"
                             Margin="12,12,12,0"
-                            IsOpen="False"
-                            IsClosable="True"
-                            CloseButtonClick="OnNoticeClosed" />
+                            CornerRadius="4"
+                            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                            <muxc:InfoBar
+                                x:Name="FriendNotice"
+                                IsOpen="False"
+                                IsClosable="True"
+                                CloseButtonClick="OnNoticeClosed" />
+                        </Border>
                         <!-- The room this PC is in, beside the page or over it. -->
                         <Border
                             x:Name="RoomHost"

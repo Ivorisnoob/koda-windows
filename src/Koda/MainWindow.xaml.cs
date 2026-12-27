@@ -283,6 +283,10 @@ public sealed partial class MainWindow : Window
         // scaled back up, so its insets are in that layout space too.
         LeftInset.Width = new GridLength(AppWindow.TitleBar.LeftInset / scale / _titleScale);
         RightInset.Width = new GridLength(AppWindow.TitleBar.RightInset / scale / _titleScale);
+        // The search field makes way for the room's button, which is the way back to the room.
+        var beside = RoomButton.Visibility == Visibility.Visible ? RoomButton.ActualWidth + 24 : 0;
+        var free = AppTitleBar.ActualWidth / _titleScale - LeftInset.Width.Value - RightInset.Width.Value - TitleBarLeft.ActualWidth - 8;
+        TitleSearch.Width = Math.Clamp(free - 2 * beside, 120, 420);
 
         var rects = new List<RectInt32>();
         foreach (var element in new FrameworkElement[] { BackButton, SidebarButton, TitleSearch, RoomButton })

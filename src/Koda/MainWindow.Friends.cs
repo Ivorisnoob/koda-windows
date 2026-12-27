@@ -23,6 +23,8 @@ public sealed partial class MainWindow
     /// <summary>The room and who was in it when it was last looked at, to say who came and went.</summary>
     private (string Room, Dictionary<string, string> People)? _inRoom;
     private readonly List<FriendsNotice> _notices = [];
+    /// <summary>The notice that is up.</summary>
+    private FriendsNotice? _notice;
     private DispatcherQueueTimer? _noticeTimer;
     private bool _noticeUp;
     private string _sharedSignature = "";
@@ -144,6 +146,9 @@ public sealed partial class MainWindow
             }
 
             _inRoom = (joined.Id, people);
+            // Joined from somewhere else: the notice that asked has its answer.
+            _notices.RemoveAll(notice => notice.Place.Kind == "join" && notice.Place.Id == joined.Id);
+            if (_notice?.Place is { Kind: "join" } asked && asked.Id == joined.Id) CloseNotice();
         }
 
         DrawRoomButton(room, here);
@@ -192,6 +197,8 @@ public sealed partial class MainWindow
     private void Show(FriendsNotice notice)
     {
         if (!IsInFront && notice.Notifies) Notifications.FromFriend(notice, Profiles.Roster.ActiveId);
+        // Asked into the room this PC is in already, by the answer that let it in.
+        if (notice.Place.Kind == "join" && CloudHost.Room?.Room?.Id == notice.Place.Id) return;
         _notices.RemoveAll(waiting => waiting.Key == notice.Key);
         _notices.Add(notice);
         if (_noticeUp || _noticeTimer is null) return;
@@ -204,6 +211,7 @@ public sealed partial class MainWindow
     private void NextNotice()
     {
         FriendNotice.IsOpen = false;
+        _notice = null;
         if (_notices.Count == 0) { _noticeUp = false; return; }
         FriendsNotice next;
         if (_notices.Count > 2)
@@ -218,6 +226,7 @@ public sealed partial class MainWindow
             _notices.RemoveAt(0);
         }
 
+        _notice = next;
         FriendNotice.Title = next.Title;
         FriendNotice.Message = next.Text;
         FriendNotice.IconSource = next.Face?.Picture is { } picture && Pictures.Of(picture) is { } image ? new ImageIconSource { ImageSource = image } : new FontIconSource { Glyph = "\uE902" };

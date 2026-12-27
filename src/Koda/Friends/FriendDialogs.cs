@@ -401,13 +401,15 @@ internal static class FriendDialogs
             code.Opacity = 1;
             again.IsEnabled = true;
             if (outcome.IsRefused) { problem.Message = outcome.Problem; problem.IsOpen = true; }
-            var id = outcome.Answer.Text("invite_id");
-            await DrawAsync(Usable(friends).FirstOrDefault(i => i.Id == id) ?? Usable(friends).FirstOrDefault(), outcome.IsWaiting);
+            // The answer has the link itself: the state lists the invite only once it is read from the server again.
+            var made = FriendInvite.Read(outcome.Answer) is { Link: not null } fresh ? fresh with { UsesLeft = 1 } : null;
+            await DrawAsync(made ?? Usable(friends).FirstOrDefault(), outcome.IsWaiting);
         }
 
         if (Usable(friends).FirstOrDefault() is { } ready) _ = DrawAsync(ready, false); else _ = MakeAsync();
-        return Kit.Columns(20, (null, square), (1, Kit.Stack(10, Kit.Strong(name.Length == 0 ? "Let a friend scan this" : $"Be friends with {name}"), caption, problem,
-            Kit.Row(8, copy, message, again))));
+        return Kit.Columns(20, (null, square), (1, Kit.Stack(10,
+            Kit.Columns(8, (1, Kit.Strong(name.Length == 0 ? "Let a friend scan this" : $"Be friends with {name}")), (null, again)), caption, problem,
+            Kit.Row(8, copy, message))));
     }
 
     private static IEnumerable<FriendInvite> Usable(CloudFriends friends) => friends.State.Invites.Where(invite => invite.IsUsable(DateTimeOffset.UtcNow));

@@ -41,6 +41,8 @@ internal static class UiCheck
             try
             {
                 var stack = Environment.StackTrace;
+                // Asking the client what it knows, and the code writer the machine's encodings: both expect a no.
+                if (stack.Contains("get_ClientHasFriends") || stack.Contains(" at ZXing.")) return;
                 var ours = stack.Split('\n').Where(line => line.Contains(" at Koda.") && !line.Contains("UiCheck")).Take(12).ToArray();
                 var isScreen = ours.Any(line => line.Contains("Koda.Friends.") || line.Contains("Koda.Pages.") || line.Contains("MainWindow") || line.Contains("CloudRoom") || line.Contains("CloudFriends"));
                 Say($"{(isScreen ? "THROWN" : "thrown elsewhere")} {args.Exception.GetType().Name}: {args.Exception.Message}\n{string.Join('\n', ours)}");
@@ -126,17 +128,19 @@ internal static class UiCheck
         await mia.Do("playlist_answer", new() { ["playlist"] = playlist, ["join"] = true });
         await Step("a shared playlist", () => FriendsUi.Go(new("playlist", playlist)), 2000);
         await mia.Friends.EditAsync(playlist, new SharedPlaylistEdit.Add([FriendsScenario.Song("Mias Pick")], id));
-        await Step("a shared playlist, a song from a friend", () => { }, 2000);
+        await Until(() => Shows("Mias Pick"), "a friend's song shows up on the open page");
+        await Step("a shared playlist, a song from a friend", () => { });
         await Step("people", () => _ = FriendDialogs.PeopleAsync(playlist));
         await Close();
         await Step("edit details", () => _ = FriendDialogs.EditPlaylistAsync("Road Trip", "For the drive"));
         await Close();
 
+        foreach (var song in new[] { "both", "mine" }) App.Library.RecordPlay(FriendsScenario.Song(song), DateTimeOffset.UtcNow.AddDays(-1));
         foreach (var song in new[] { "both", "both", "hers" }) mia.Plays.Add(PlayEvent.New(FriendsScenario.Song(song), DateTimeOffset.UtcNow.AddDays(-2)));
         await Do("blend_start", new() { ["account_id"] = id });
         await Until(() => mia.State.BlendInvites.Count == 1, "Mia is asked to blend");
         await mia.Do("blend_answer", new() { ["blend"] = mia.State.BlendInvites[0].Id, ["join"] = true });
-        await Until(() => FriendsUi.State.Blends.Count == 1, "the blend is there");
+        await Until(() => FriendsUi.State.Blends is [{ IsReady: true }], "the blend is made");
         await Step("a blend", () => FriendsUi.Go(new("blend", FriendsUi.State.Blends[0].Id)), 2000);
 
         // A room of this PC's own, then one of Mia's.
@@ -160,7 +164,12 @@ internal static class UiCheck
         await Step("home, asked into a room", () => shell.NavigateRoot(typeof(HomePage), null, "home"));
         Need((await FriendsUi.JoinAsync(friends, FriendsUi.State.RoomInvites[0].Id)).IsDone, "joining works");
         await Until(() => CloudHost.Room?.Role == RoomRole.Following, "this PC follows");
-        await Step("a room, following", () => { }, 5000);
+        // A real song, so the real player has something to keep up with.
+        mia.Songs.Load(new(FriendsScenario.Pretend.NewRow(), new("song", "dQw4w9WgXcQ", "Never Gonna Give You Up", "Rick Astley", null, 213_000)), [], 20, true);
+        await Step("a room, following", () => { }, 6000);
+        for (var i = 0; i < 5; i++, await Task.Delay(2000))
+            Say($"in the room: here {PlaybackService.Instance.PositionSeconds:0.00} {(PlaybackService.Instance.IsPlaying ? "playing" : "not playing")}, Mia {mia.Songs.Position:0.00}, unplayable {CloudHost.Room.Unplayable ?? "no"}");
+        await Step("a room, following a while", () => { });
         await Step("a room in a narrow window", () => shell.AppWindow.Resize(new(700, 820)), 1500);
         await Step("friends in a narrow window", () => { shell.ShowRoom(false); FriendsUi.Go(new("friends")); }, 1500);
         shell.AppWindow.Resize(new(1280, 860));
@@ -169,10 +178,10 @@ internal static class UiCheck
 
         await Step("the Koda Cloud page", () => Navigator.Go(typeof(CloudPage)), 2500);
         await Step("settings", () => shell.NavigateRoot(typeof(SettingsPage), null, "settings"), 2000);
-        App.Settings.Update(settings => settings.Theme = Theme.Light);
+        App.Settings.Update(settings => settings.Theme = Theme.Dark);
         ShellChrome.ApplyTheme();
-        await Step("a friend, light", () => FriendsUi.OpenFriend(id));
-        await Step("add a friend, light", () => _ = FriendDialogs.AddFriendAsync(), 2500);
+        await Step("a friend, dark", () => FriendsUi.OpenFriend(id));
+        await Step("add a friend, dark", () => _ = FriendDialogs.AddFriendAsync(), 2500);
         await Close();
         _step = "removing the friend";
         await Do("remove_friend", new() { ["account_id"] = id, ["block"] = false });
@@ -211,6 +220,14 @@ internal static class UiCheck
     private static void Say(string text)
     {
         lock (Problems) File.AppendAllText(Path.Combine(Folder, "check.txt"), text + "\n");
+    }
+
+    private static bool Shows(string text, DependencyObject? from = null)
+    {
+        from ??= App.Shell!.Content;
+        if (from is TextBlock { Text: var words } && words.Contains(text)) return true;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(from); i++) if (Shows(text, VisualTreeHelper.GetChild(from, i))) return true;
+        return false;
     }
 
     // MARK: Dialogs
