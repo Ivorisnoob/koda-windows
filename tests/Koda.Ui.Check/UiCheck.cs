@@ -64,6 +64,8 @@ internal static partial class UiCheck
             Problems.Enqueue($"{_step}: {e}");
         }
 
+        // The keys are Windows' to keep, not the data folder's, and the next run is another account.
+        new Interop.CredentialStore(Koda.Core.Profiles.ProfileRoster.CloudCredentialTarget(Profiles.Roster.Active)).Write(null);
         foreach (var problem in Problems.Distinct()) Say("PROBLEM " + problem);
         Say(Problems.IsEmpty ? IsOlderPart ? "PASS: every older screen has its own theme's colours" : "PASS: every friends screen opened" : "FAILED");
         // At once: what plays has threads that an orderly end would wait for.
@@ -223,7 +225,7 @@ internal static partial class UiCheck
         _step = name;
         act();
         await Task.Delay(wait);
-        CheckShades();
+        foreach (var line in WrongShades().Distinct().Take(12)) { Say("WRONG SHADE " + line); Problems.Enqueue($"{name}: {line}"); }
         await Shot(name);
     }
 

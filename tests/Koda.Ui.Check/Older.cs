@@ -47,6 +47,19 @@ internal static partial class UiCheck
         var playlist = App.Library.CreatePlaylist("Four covers", songs);
         App.Library.Hide(FriendsScenario.Song("hidden"));
 
+        // The way it went wrong before has to be seen by this check, or it proves nothing.
+        _step = "a wrong shade on purpose";
+        var page = (Page)Shown()!;
+        var was = page.Content;
+        page.Content = new Border
+        {
+            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Child = new TextBlock { Text = "Wrong", Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] },
+        };
+        await Task.Delay(300);
+        Need(WrongShades().Count >= 2, "a colour from Windows' theme is caught");
+        page.Content = was;
+
         await Named("home", () => shell.NavigateRoot(typeof(HomePage), null, "home"), 3000);
         await Named("browse", () => shell.NavigateRoot(typeof(BrowsePage), null, "browse"), 2000);
         await Named("search, loading", () => shell.NavigateRoot(typeof(SearchPage), "queen", "search"), 150);
@@ -163,7 +176,7 @@ internal static partial class UiCheck
     };
 
     /// <summary>Every element on the screen, dialogs too, against the theme it is shown in.</summary>
-    private static void CheckShades()
+    private static List<string> WrongShades()
     {
         if (Shades.Count == 12)
         {
@@ -176,8 +189,8 @@ internal static partial class UiCheck
         var wrong = new List<string>();
         Look(root);
         foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot)) if (popup.Child is { } child) Look(child);
-        foreach (var line in wrong.Distinct().Take(12)) { Say("WRONG SHADE " + line); Problems.Enqueue($"{_step}: {line}"); }
         Say($"shades: {_step}: {seen} looked at, {wrong.Count} wrong");
+        return wrong;
 
         void Look(DependencyObject from)
         {
