@@ -32,7 +32,7 @@ internal static partial class UiCheck
         var windows = Application.Current.RequestedTheme;
         var theme = windows == ApplicationTheme.Light ? Theme.Dark : Theme.Light;
         Say($"--- Windows is {windows}, Koda is set to {theme}");
-        App.Settings.Update(settings => settings.Theme = theme);
+        App.Settings.Update(settings => { settings.Theme = theme; settings.ShowsVideos = true; });
         ShellChrome.ApplyTheme();
         var mode = theme == Theme.Dark ? "dark" : "light";
 
@@ -209,6 +209,8 @@ internal static partial class UiCheck
             {
                 switch (element)
                 {
+                    // A notice's own mark is dark on its colour in the dark, and light on it in the light.
+                    case TextBlock { Name: "StandardIcon" }: break;
                     case TextBlock text when text.Text.Length > 0: See(element, "text", text.Foreground, text.Text); break;
                     case FontIcon icon: See(element, "icon", icon.Foreground, icon.Name); break;
                     case Border border: See(element, "ground", border.Background, border.Name); See(element, "edge", border.BorderBrush, border.Name); break;

@@ -193,6 +193,7 @@ jobs:
               Get-Content (Join-Path $env:KODA_UI_CHECK_FOLDER 'check.txt') -ErrorAction SilentlyContinue
               Get-Content (Join-Path $env:KODA_DATA 'crash.txt') -ErrorAction SilentlyContinue
               if ($koda.ExitCode -ne 0) { $failed += "$name ended with $($koda.ExitCode)" }
+              # Into the log as well, for a reader who can see that and not the uploaded files.
               foreach ($shot in Get-ChildItem $env:KODA_UI_CHECK_FOLDER -Filter *.jpg) {
                 $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($shot.FullName))
                 Write-Host "SHOT $($part[0])$($part[1]) $($shot.Name)"
