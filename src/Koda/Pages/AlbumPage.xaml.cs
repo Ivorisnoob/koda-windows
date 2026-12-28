@@ -120,7 +120,7 @@ public sealed partial class AlbumPage : Page
     {
         var saved = _album is { } page && App.Library.IsSavedAlbum(page.Album.Id);
         SaveIcon.Glyph = saved ? "" : "";
-        SaveIcon.Foreground = (Brush)Application.Current.Resources[saved ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush"];
+        Themed.Colour(SaveIcon, saved ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
         ToolTipService.SetToolTip(SaveButton, saved ? "Remove from Library" : "Save to Library");
     }
 

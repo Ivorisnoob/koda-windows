@@ -252,8 +252,8 @@ public sealed partial class MainWindow : Window
     private void OnActivated(object sender, WindowActivatedEventArgs args)
     {
         // Windows dims an inactive window's title; ours follows.
-        AppTitle.Foreground = (Brush)Application.Current.Resources[
-            args.WindowActivationState == WindowActivationState.Deactivated ? "TextFillColorTertiaryBrush" : "TextFillColorPrimaryBrush"];
+        AppTitle.Style = Themed.Text("CaptionTextBlockStyle",
+            args.WindowActivationState == WindowActivationState.Deactivated ? "TextFillColorTertiaryBrush" : "TextFillColorPrimaryBrush");
 
         // SetWindowPlacement remembers the normal rectangle before the window is shown,
         // but WinUI activates it normal; the saved maximised state is applied once the
@@ -1138,9 +1138,7 @@ public sealed partial class MainWindow : Window
     {
         var liked = Playback.CurrentSong is { } song && App.Library.IsLiked(song);
         LikeIcon.Glyph = liked ? "" : "";
-        LikeIcon.Foreground = liked
-            ? (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
-            : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        Themed.Colour(LikeIcon, liked ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
         var label = liked ? "Remove from Liked" : "Add to Liked";
         ToolTipService.SetToolTip(LikeButton, label);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(LikeButton, label);

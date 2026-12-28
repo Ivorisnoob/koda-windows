@@ -162,9 +162,9 @@ public sealed partial class StatsPage : Page
     {
         Tiles.ColumnDefinitions.Clear();
         Tiles.Children.Clear();
-        var tiles = new (string Glyph, Brush Brush, string Value, string Label)[]
+        var tiles = new (string Glyph, Brush? Brush, string Value, string Label)[]
         {
-            ("\uE7F6", (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"], listened, "Listened"),
+            ("\uE7F6", null, listened, "Listened"),
             ("\uE787", new SolidColorBrush(Color.FromArgb(255, 232, 137, 12)), streak, "Day streak"),
             ("\uE8D6", new SolidColorBrush(Color.FromArgb(255, 227, 76, 122)), plays, "Songs played"),
             ("\uEB52", new SolidColorBrush(Color.FromArgb(255, 209, 52, 56)), liked, "Liked songs"),
@@ -179,17 +179,20 @@ public sealed partial class StatsPage : Page
         }
     }
 
-    private static Border Tile(string glyph, Brush tint, string value, string label)
+    private static Border Tile(string glyph, Brush? tint, string value, string label)
     {
         var icon = new Border
         {
             Width = 30,
             Height = 30,
             CornerRadius = new CornerRadius(8),
-            Background = tint,
             HorizontalAlignment = HorizontalAlignment.Left,
             Child = new FontIcon { Glyph = glyph, FontSize = 14, Foreground = new SolidColorBrush(Colors.White) },
         };
+
+        // Without a colour of its own a tile has the accent, which has a shade for each theme.
+        if (tint is null) icon.Style = Themed.Ground("AccentFillColorDefaultBrush");
+        else icon.Background = tint;
 
         var words = new StackPanel { Spacing = 2 };
         words.Children.Add(new TextBlock
@@ -203,8 +206,7 @@ public sealed partial class StatsPage : Page
         words.Children.Add(new TextBlock
         {
             Text = label,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
         });
 
         var stack = new StackPanel { Spacing = 10 };
@@ -215,8 +217,7 @@ public sealed partial class StatsPage : Page
         {
             Padding = new Thickness(14),
             CornerRadius = new CornerRadius(12),
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Style = Themed.Card(),
             BorderThickness = new Thickness(1),
             Child = stack,
         };
@@ -233,7 +234,6 @@ public sealed partial class StatsPage : Page
         _bars.Clear();
         _hover = -1;
 
-        var accent = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
         var culture = CultureInfo.CurrentCulture;
         var month = _range == Span.Month;
 
@@ -251,7 +251,7 @@ public sealed partial class StatsPage : Page
                 VerticalAlignment = VerticalAlignment.Bottom,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 CornerRadius = new CornerRadius(3, 3, 0, 0),
-                Background = accent,
+                Style = Themed.Ground("AccentFillColorDefaultBrush"),
                 Opacity = point.Seconds > 0 ? 1 : 0.25,
             };
             ToolTipService.SetToolTip(bar, $"{Format.Day(point.Day)} · {Format.Listening(point.Seconds)}");
@@ -272,7 +272,7 @@ public sealed partial class StatsPage : Page
                 FontSize = 11,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"],
+                Style = Themed.Text(null, "TextFillColorTertiaryBrush"),
             };
             Grid.SetColumn(label, i);
             ChartLabels.Children.Add(label);
@@ -282,7 +282,7 @@ public sealed partial class StatsPage : Page
         {
             Height = 1,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
+            Style = Themed.Ground("DividerStrokeColorDefaultBrush"),
         };
         Grid.SetColumnSpan(baseline, Math.Max(1, days.Count));
         Chart.Children.Add(baseline);

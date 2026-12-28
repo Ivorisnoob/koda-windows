@@ -955,8 +955,7 @@ public sealed partial class SettingsPage : Page
         text.Children.Add(new TextBlock
         {
             Text = detail,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         row.Children.Add(text);
@@ -1174,7 +1173,7 @@ public sealed partial class SettingsPage : Page
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
         };
-        if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+        if (await confirm.OpenAsync() != ContentDialogResult.Primary)
         {
             return;
         }

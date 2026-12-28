@@ -106,7 +106,6 @@ public static class Dialogs
     /// Null when the listener backed out; the address must be an http or https URL.</summary>
     public static async Task<(string Url, string Secret)?> AskLosslessServerAsync(string? url, string? secret)
     {
-        var caption = (Style)Application.Current.Resources["CaptionTextBlockStyle"];
         var urlBox = new TextBox
         {
             Header = "Server address",
@@ -128,8 +127,7 @@ public static class Dialogs
         var problem = new TextBlock
         {
             Text = "Enter the full address, starting with https://.",
-            Style = caption,
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "SystemFillColorCriticalBrush"),
             Visibility = Visibility.Collapsed,
             TextWrapping = TextWrapping.Wrap,
         };
@@ -137,8 +135,7 @@ public static class Dialogs
         panel.Children.Add(new TextBlock
         {
             Text = "Lossless downloads come from a server you run or have access to. Koda has none built in.",
-            Style = caption,
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
         });
         panel.Children.Add(urlBox);
@@ -178,8 +175,7 @@ public static class Dialogs
         var problem = new TextBlock
         {
             Text = "Give the playlist a name.",
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCriticalBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "SystemFillColorCriticalBrush"),
             Visibility = Visibility.Collapsed,
         };
         var panel = new StackPanel { Spacing = 8, MinWidth = 320 };
@@ -188,8 +184,7 @@ public static class Dialogs
         panel.Children.Add(new TextBlock
         {
             Text = note,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
         });
 
@@ -244,7 +239,7 @@ public static class Dialogs
 
         try
         {
-            return await dialog.ShowAsync();
+            return await dialog.OpenAsync();
         }
         catch (Exception)
         {

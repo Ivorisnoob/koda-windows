@@ -169,7 +169,7 @@ internal sealed class FriendRow
         Face.Of(friend).Show(_face);
         _name.Text = friend.Name;
         _status.Text = friend.IsForked ? "Something changed. Compare your safety codes." : friend.StatusLine ?? (friend.Username is { Length: > 0 } name ? $"@{name}" : "");
-        _status.Style = Kit.TextStyle("CaptionTextBlockStyle", friend.IsForked ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
+        _status.Style = Themed.Text("CaptionTextBlockStyle", friend.IsForked ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
         _status.Visibility = _status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         _mark.Visibility = friend.IsVerified ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(Element, $"{friend.Name}{(friend.IsVerified ? ", compared" : "")}. {_status.Text}");

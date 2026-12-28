@@ -112,8 +112,7 @@ public static class LyricsShare
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, "Lines to share");
         var hint = new TextBlock
         {
-            Style = (Microsoft.UI.Xaml.Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
         };
 
         void RenderLines()
@@ -253,7 +252,7 @@ public static class LyricsShare
 
         try
         {
-            await dialog.ShowAsync();
+            await dialog.OpenAsync();
         }
         catch (Exception)
         {

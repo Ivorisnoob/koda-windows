@@ -155,8 +155,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         DrawTogether();
         MuteIcon.Glyph = Player.IsMuted ? "" : "";
 
-        CaptionsIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
-            Player.CaptionsOn ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush"];
+        Themed.Colour(CaptionsIcon, Player.CaptionsOn ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
         var caption = Player.IsTranslating ? $"Translating into {Player.Translation?.Name}…" : Player.CurrentCaption;
         CaptionText.Text = caption;
         CaptionBox.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -238,12 +237,12 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         Marks.Children.Clear();
         if (duration <= 0 || width <= 0) return;
 
-        var skipBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+        var skipped = Themed.Paint("Rectangle", null, ("Fill", "SystemFillColorCautionBrush"));
         foreach (var segment in segments)
         {
             var left = Math.Clamp(segment.Start / duration, 0, 1) * width;
             var right = Math.Clamp(segment.End / duration, 0, 1) * width;
-            var bar = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = Math.Max(2, right - left), Height = 4, Fill = skipBrush, Opacity = 0.85 };
+            var bar = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = Math.Max(2, right - left), Height = 4, Style = skipped, Opacity = 0.85 };
             Canvas.SetLeft(bar, left);
             Marks.Children.Add(bar);
         }
@@ -344,8 +343,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
                 Padding = new Thickness(8, 2, 8, 3),
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(1),
-                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-                Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                Style = Themed.Card(),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Child = new TextBlock { Text = rows[i].Keys, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") },
             };
@@ -367,7 +365,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         };
         try
         {
-            await dialog.ShowAsync();
+            await dialog.OpenAsync();
         }
         catch (Exception)
         {
@@ -983,7 +981,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
             Height = 36,
             CornerRadius = new CornerRadius(18),
             VerticalAlignment = VerticalAlignment.Top,
-            Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
         };
         if (comment.Avatar is { } url)
         {
@@ -995,8 +993,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         text.Children.Add(new TextBlock
         {
             Text = $"{comment.Author}  ·  {comment.Published}",
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
         });
         text.Children.Add(new TextBlock { Text = comment.Text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
         Grid.SetColumn(text, 1);

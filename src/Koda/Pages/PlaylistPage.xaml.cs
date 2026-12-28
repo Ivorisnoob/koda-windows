@@ -247,7 +247,7 @@ public sealed partial class PlaylistPage : Page
     {
         var saved = _playlist is { } page && App.Library.IsSavedPlaylist(page.Playlist.Id);
         SaveIcon.Glyph = saved ? "" : "";
-        SaveIcon.Foreground = (Brush)Application.Current.Resources[saved ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush"];
+        Themed.Colour(SaveIcon, saved ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
         ToolTipService.SetToolTip(SaveButton, saved ? "Remove from Library" : "Save to Library");
     }
 

@@ -1,5 +1,6 @@
 using Koda.Core;
 using Koda.Core.Storage;
+using Koda.Helpers;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -78,7 +79,7 @@ public sealed class DownloadIndicator : Grid
             case Downloads.Phase.Waiting:
                 _ring.Visibility = Visibility.Collapsed;
                 _icon.Glyph = "\uE896"; // download
-                _icon.Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"];
+                Themed.Colour(_icon, "TextFillColorTertiaryBrush");
                 _icon.Visibility = Visibility.Visible;
                 AutomationProperties.SetName(this, "Waiting to download");
                 break;
@@ -91,7 +92,7 @@ public sealed class DownloadIndicator : Grid
             case Downloads.Phase.Downloaded:
                 _ring.Visibility = Visibility.Collapsed;
                 _icon.Glyph = "\uE8FB"; // check mark
-                _icon.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+                Themed.Colour(_icon, "TextFillColorSecondaryBrush");
                 _icon.Visibility = Visibility.Visible;
                 AutomationProperties.SetName(this, "Downloaded");
                 break;

@@ -31,14 +31,15 @@ internal static class PlaylistMosaic
             return;
         }
 
-        tileOf.Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
-        glyph.Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"];
+        tileOf.ClearValue(Border.BackgroundProperty);
+        tileOf.Style = Themed.Ground("SubtleFillColorSecondaryBrush");
+        Themed.Colour(glyph, "TextFillColorTertiaryBrush");
         if (art.Length < 4)
         {
             var single = new Border
             {
                 CornerRadius = new CornerRadius(16),
-                Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+                Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
                 Child = new Image { Stretch = Stretch.UniformToFill },
             };
             Art.SetSource((Image)single.Child, art[0]);
@@ -62,7 +63,7 @@ internal static class PlaylistMosaic
             var tile = new Border
             {
                 CornerRadius = corners[i],
-                Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+                Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
                 Child = image,
             };
             Grid.SetColumn(tile, i % 2);

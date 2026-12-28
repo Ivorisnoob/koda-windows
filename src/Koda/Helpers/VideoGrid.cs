@@ -414,7 +414,7 @@ public static class VideoGrid
                 {
                     Height = frameHeight,
                     CornerRadius = new CornerRadius(8),
-                    Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+                    Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
                 });
                 card.Children.Add(Skeletons.Block(200, 13));
                 card.Children.Add(Skeletons.Block(130, 10));

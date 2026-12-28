@@ -18,10 +18,11 @@ namespace Koda;
 
 /// <summary>
 /// Opens every friends screen of the real app, on a throwaway account on a server on this machine
-/// with a pretend friend, and fails when one of them throws or a code on it can't be scanned.
+/// with a pretend friend, and fails when one of them throws, a code on it can't be scanned, or
+/// something is in the colours of the theme it isn't shown in. The other screens are in Older.cs.
 /// Compiled in only by <c>-p:KodaUiCheck=true</c> (the workflow's own build), never in a release.
 /// </summary>
-internal static class UiCheck
+internal static partial class UiCheck
 {
     private static readonly ConcurrentQueue<string> Problems = [];
     private static readonly string Folder = Environment.GetEnvironmentVariable("KODA_UI_CHECK_FOLDER") ?? Path.GetTempPath();
@@ -46,7 +47,8 @@ internal static class UiCheck
                 var ours = stack.Split('\n').Where(line => line.Contains(" at Koda.") && !line.Contains("UiCheck")).Take(12).ToArray();
                 var isScreen = ours.Any(line => line.Contains("Koda.Friends.") || line.Contains("Koda.Pages.") || line.Contains("MainWindow") || line.Contains("CloudRoom") || line.Contains("CloudFriends"));
                 Say($"{(isScreen ? "THROWN" : "thrown elsewhere")} {args.Exception.GetType().Name}: {args.Exception.Message}\n{string.Join('\n', ours)}");
-                if (isScreen) Problems.Enqueue($"{_step}: {args.Exception.GetType().Name}: {args.Exception.Message}");
+                // The older pages say so themselves when YouTube turns this machine away.
+                if (isScreen && !(IsOlderPart && args.Exception is MusicException)) Problems.Enqueue($"{_step}: {args.Exception.GetType().Name}: {args.Exception.Message}");
             }
             finally { _isNoting = false; }
         };
@@ -54,7 +56,8 @@ internal static class UiCheck
         _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => { Say("TIMED OUT in " + _step); TerminateProcess(-1, 3); }, TaskScheduler.Default);
         try
         {
-            await RunAsync(server);
+            if (IsOlderPart) await OlderAsync(server);
+            else await RunAsync(server);
         }
         catch (Exception e)
         {
@@ -62,7 +65,7 @@ internal static class UiCheck
         }
 
         foreach (var problem in Problems.Distinct()) Say("PROBLEM " + problem);
-        Say(Problems.IsEmpty ? "PASS: every friends screen opened" : "FAILED");
+        Say(Problems.IsEmpty ? IsOlderPart ? "PASS: every older screen has its own theme's colours" : "PASS: every friends screen opened" : "FAILED");
         // At once: what plays has threads that an orderly end would wait for.
         TerminateProcess(-1, Problems.IsEmpty ? 0u : 1);
     }
@@ -187,8 +190,8 @@ internal static class UiCheck
         await Step("friends, dark", () => FriendsUi.Go(new("friends")));
         await Step("your card, dark", () => Navigator.Go(typeof(MyCardPage)), 2000);
         await Step("add a friend, dark", () => _ = FriendDialogs.AddFriendAsync(), 2500);
-        Need(Dialog()?.ActualTheme == ElementTheme.Dark, "a dialog is dark with the window");
-        Need(Scan()?.StartsWith(link.Split('?')[0] + "?", StringComparison.Ordinal) == true, "the code can be scanned in the dark too");
+        Need(Dialog() is { ActualTheme: ElementTheme.Dark }, "a dialog is dark with the window");
+        Need(Scan()?.StartsWith(link!.Split('?')[0] + "?", StringComparison.Ordinal) == true, "the code can be scanned in the dark too");
         await Close();
         await Do("room_start", new() { ["title"] = "Friday", ["item"] = null, ["invite"] = new JsonArray(id), ["open_control"] = true });
         await Do("room_chat", new() { ["text"] = "hello in here" });
@@ -220,6 +223,7 @@ internal static class UiCheck
         _step = name;
         act();
         await Task.Delay(wait);
+        CheckShades();
         await Shot(name);
     }
 

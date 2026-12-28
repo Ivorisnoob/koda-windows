@@ -33,6 +33,9 @@ What changed in each release of Koda for Windows, newest first.
   because the connection dropped for a moment.
 - **A proper installer.** Setup now has a welcome page and the licence, and lets you choose the
   folder and whether you want a desktop shortcut. Updates remember both.
+- **Light and dark, everywhere.** With Koda set to one and Windows to the other, some pages and
+  every dialog came out in Windows' colours, like dark words on a dark Listening Stats. They keep
+  to Koda's now, and change with the setting while they're open.
 
 ## 0.5.0 - 2026-12-20
 

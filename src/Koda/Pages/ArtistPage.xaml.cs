@@ -55,7 +55,7 @@ public sealed partial class ArtistPage : Page
         {
             Height = 260,
             CornerRadius = new CornerRadius(20),
-            Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
         });
         skeleton.Children.Add(banner);
         skeleton.Children.Add(Skeletons.Rows(5, numbered: true));

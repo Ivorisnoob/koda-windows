@@ -47,25 +47,18 @@ internal static class FriendDialogs
             Update();
             if (done) dialog.Hide();
         };
-        try { await OpenAsync(dialog); }
+        try { await dialog.OpenAsync(); }
         catch (Exception) { return false; } // another question is up already
         return done;
     }
 
     /// <summary>A dialog with nothing to submit: its own buttons do things.</summary>
-    /// <summary>A dialog opens over the window, not in it, so the theme chosen in Settings has to be handed to it.</summary>
-    private static async Task OpenAsync(ContentDialog dialog)
-    {
-        if (dialog.XamlRoot?.Content is FrameworkElement { ActualTheme: var theme }) dialog.RequestedTheme = theme;
-        await dialog.ShowAsync();
-    }
-
     private static async Task ShowAsync(ContentDialog dialog, string close = "Close")
     {
         if (App.Shell?.Content?.XamlRoot is not { } root) return;
         dialog.XamlRoot = root;
         dialog.CloseButtonText = close;
-        try { await OpenAsync(dialog); }
+        try { await dialog.OpenAsync(); }
         catch (Exception) { }
     }
 
@@ -139,7 +132,7 @@ internal static class FriendDialogs
         };
         dialog.Opened += (_, _) => find.Focus(FocusState.Programmatic);
         ShowOwn();
-        try { await OpenAsync(dialog); }
+        try { await dialog.OpenAsync(); }
         catch (Exception) { return null; }
         searching.Cancel();
         return picked;

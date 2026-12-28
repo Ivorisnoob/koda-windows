@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Koda.Core.Cloud;
+using Koda.Helpers;
 using Koda.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -362,8 +363,8 @@ public sealed partial class CloudPage : Page
             Height = 56,
             CornerRadius = new CornerRadius(12),
             VerticalAlignment = VerticalAlignment.Top,
-            Background = Res<Brush>("AccentFillColorDefaultBrush"),
-            Child = new FontIcon { Glyph = "", FontSize = 26, Foreground = Res<Brush>("TextOnAccentFillColorPrimaryBrush") },
+            Style = Themed.Ground("AccentFillColorDefaultBrush"),
+            Child = new FontIcon { Glyph = "", FontSize = 26, Style = Themed.Icon("TextOnAccentFillColorPrimaryBrush") },
         };
         var heading = new Grid { ColumnSpacing = 16 };
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -458,8 +459,7 @@ public sealed partial class CloudPage : Page
         var platform = Devices().FirstOrDefault(d => d.Id == device.Id)?.Platform ?? "";
         var song = new TextBlock
         {
-            Style = Res<Style>("CaptionTextBlockStyle"),
-            Foreground = Res<Brush>("TextFillColorSecondaryBrush"),
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         var playGlyph = new FontIcon { Glyph = "", FontSize = 14 };
@@ -596,7 +596,7 @@ public sealed partial class CloudPage : Page
             Text = plan.SyncLimit > 0
                 ? $"{CloudPlan.Size(plan.SyncBytes)} of {CloudPlan.Size(plan.SyncLimit)}"
                 : CloudPlan.Size(plan.SyncBytes),
-            Foreground = Res<Brush>("TextFillColorSecondaryBrush"),
+            Style = Themed.Text(null, "TextFillColorSecondaryBrush"),
         };
         Grid.SetColumn(used, 1);
         storageLine.Children.Add(new TextBlock { Text = "Storage" });
@@ -861,7 +861,7 @@ public sealed partial class CloudPage : Page
             {
                 Text = (i + 1).ToString(CultureInfo.CurrentCulture),
                 Width = 24,
-                Foreground = Res<Brush>("TextFillColorTertiaryBrush"),
+                Style = Themed.Text(null, "TextFillColorTertiaryBrush"),
             };
             var word = new TextBlock { Text = "••••••", FontFamily = new FontFamily("Cascadia Mono, Consolas") };
             shown.Add(word);
@@ -878,7 +878,7 @@ public sealed partial class CloudPage : Page
         {
             Padding = new Thickness(20),
             CornerRadius = new CornerRadius(8),
-            Background = Res<Brush>("SubtleFillColorSecondaryBrush"),
+            Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
             Child = grid,
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(wordsBox, "Recovery words, hidden");
@@ -946,7 +946,9 @@ public sealed partial class CloudPage : Page
 
         var go = new Button { Content = "Recover", Style = Res<Style>("AccentButtonStyle"), IsEnabled = false };
         var filling = false;
-        var success = Res<Brush>("SystemFillColorSuccessBrush");
+        // A box being typed in keeps its style, so the colour for a right word is read off this.
+        var success = new Border { Style = Themed.Ground("SystemFillColorSuccessBrush"), Visibility = Visibility.Collapsed };
+        grid.Children.Add(success);
 
         void Check(int i)
         {
@@ -954,7 +956,7 @@ public sealed partial class CloudPage : Page
             matched[i] = typed.Length == 0 ? null : list is null ? typed : list.Match(typed);
             if (matched[i] is { } word)
             {
-                boxes[i].BorderBrush = success;
+                boxes[i].BorderBrush = success.Background;
                 boxes[i].Description = word == typed ? "✓" : "✓ " + word;
             }
             else
@@ -1270,7 +1272,7 @@ public sealed partial class CloudPage : Page
     {
         try
         {
-            return await dialog.ShowAsync();
+            return await dialog.OpenAsync();
         }
         catch (System.Runtime.InteropServices.COMException)
         {
@@ -1322,8 +1324,7 @@ public sealed partial class CloudPage : Page
 
     private static Border Card(UIElement child, double padding = 24) => new()
     {
-        Background = Res<Brush>("CardBackgroundFillColorDefaultBrush"),
-        BorderBrush = Res<Brush>("CardStrokeColorDefaultBrush"),
+        Style = Themed.Card(),
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(8),
         Padding = new Thickness(padding),
@@ -1371,22 +1372,21 @@ public sealed partial class CloudPage : Page
     private static TextBlock Caption(string text) => new()
     {
         Text = text,
-        Style = Res<Style>("CaptionTextBlockStyle"),
-        Foreground = Res<Brush>("TextFillColorSecondaryBrush"),
+        Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
         TextWrapping = TextWrapping.Wrap,
     };
 
     private static TextBlock Value(string text) => new()
     {
         Text = text,
-        Foreground = Res<Brush>("TextFillColorSecondaryBrush"),
+        Style = Themed.Text(null, "TextFillColorSecondaryBrush"),
         VerticalAlignment = VerticalAlignment.Center,
     };
 
     private static Border Divider() => new()
     {
         Height = 1,
-        Background = Res<Brush>("DividerStrokeColorDefaultBrush"),
+        Style = Themed.Ground("DividerStrokeColorDefaultBrush"),
         Margin = new Thickness(16, 0, 16, 0),
     };
 
