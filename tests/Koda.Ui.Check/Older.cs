@@ -98,18 +98,23 @@ internal static partial class UiCheck
         await Named("Koda Cloud", () => { shell.NavigateRoot(typeof(HomePage), null, "home"); Navigator.Go(typeof(CloudPage)); }, 2500);
         await Named("Koda Cloud, recovery words", () => Call(Shown()!, "ShowWords", string.Join(' ', Enumerable.Repeat("example", 24)), false));
         // What another device of the listener's would bring up.
+        Grid? other = null;
+        var own = (UIElement)Field(shell, "PlayerBar")!;
         await Named("another device playing", () =>
         {
             var remote = new CloudHost.Remote("phone", "Phone", Song("Alison"), true, 20_000, 60);
             var both = new StackPanel { Spacing = 24, Margin = new Thickness(24) };
-            both.Children.Add((UIElement)Call(shell, "RemoteBar")!);
+            // It puts itself where the player bar is.
+            other = (Grid)Call(shell, "RemoteBar")!;
+            own.Visibility = Visibility.Collapsed;
             both.Children.Add((UIElement)Call(shell, "DevicesPanel")!);
             both.Children.Add((UIElement)Call(shell, "DeviceEntry", new CloudHost.Device("phone", "Phone", true, null))!);
             ((TextBlock)Field(shell, "_remoteTitle")!).Text = remote.Item.Title;
             ((TextBlock)Field(shell, "_remoteWhere")!).Text = "Playing on Phone";
             ((Page)Shown()!).Content = both;
         });
-        typeof(MainWindow).GetField("_remoteBar", Hidden)!.SetValue(shell, null);
+        if (other?.Parent is Grid host) host.Children.Remove(other);
+        own.Visibility = Visibility.Visible;
 
         await Named("settings", () => shell.NavigateRoot(typeof(SettingsPage), null, "settings"), 2000);
         await Named("profiles", () => _ = ProfilesDialog.ShowAsync());
@@ -155,7 +160,12 @@ internal static partial class UiCheck
             ShellChrome.ApplyTheme();
         });
 
-        async Task Named(string name, Action act, int wait = 1200) => await Step($"{name}, {mode}", act, wait);
+        async Task Named(string name, Action act, int wait = 1200)
+        {
+            // One that fails doesn't keep the rest from being looked at.
+            try { await Step($"{name}, {mode}", act, wait); }
+            catch (Exception e) { Say($"THROWN in {name}: {e}"); Problems.Enqueue($"{name}, {mode}: {e.Message}"); }
+        }
     }
 
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
