@@ -36,6 +36,7 @@ What changed in each release of Koda for Windows, newest first.
 - **Light and dark, everywhere.** With Koda set to one and Windows to the other, some pages and
   every dialog came out in Windows' colours, like dark words on a dark Listening Stats. They keep
   to Koda's now, and change with the setting while they're open.
+- **A smaller download.** The installer is about a third smaller, and so is Koda once installed.
 
 ## 0.5.0 - 2026-12-20
 

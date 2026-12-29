@@ -46,6 +46,30 @@
     <Content Include="$(KodaCloudClientPath)" Link="koda_client.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- What people download: the parts of Microsoft's libraries Koda never calls are left out.
+       Koda's own code and the other libraries stay whole, because saved data is read and written
+       by reflection. Trimming also drops the precompiled code (ReadyToRun puts it back, for a quick
+       start) and turns off built-in COM, which video, the taskbar and sharing need. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != ''">
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <TrimmerRootAssembly Include="SharpGen.Runtime;SharpGen.Runtime.COM;Vortice.D3DCompiler;Vortice.Direct3D11;Vortice.DirectX;Vortice.DXGI;Vortice.Mathematics;zxing" />
+  </ItemGroup>
+
+  <!-- The runtime's debugger files are of no use to a listener. The SDK keeps them in two lists. -->
+  <Target Name="KodaLeaveOutDebuggerFiles" AfterTargets="ResolveRuntimePackAssets" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <_KodaDebuggerFile Include="@(RuntimePackAsset)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Filename)', '^(mscordaccore|mscordbi|Microsoft\.DiaSymReader)'))" />
+      <RuntimePackAsset Remove="@(_KodaDebuggerFile)" />
+      <ReferenceCopyLocalPaths Remove="@(_KodaDebuggerFile)" />
+    </ItemGroup>
+  </Target>
+
   <!-- The workflow's check that opens every friends screen (tests/Koda.Ui.Check); no other build has it. -->
   <PropertyGroup Condition="'$(KodaUiCheck)' == 'true'">
     <DefineConstants>$(DefineConstants);KODA_UI_CHECK</DefineConstants>

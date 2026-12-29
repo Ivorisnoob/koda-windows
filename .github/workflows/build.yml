@@ -166,7 +166,8 @@ jobs:
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Display: $_" }
           $app = Join-Path $env:RUNNER_TEMP 'koda-ui-check'
           $shots = Join-Path $env:RUNNER_TEMP 'koda-screens'
-          dotnet build src/Koda/Koda.csproj -p:Platform=x64 -p:KodaUiCheck=true "-p:KodaCloudClientPath=$env:RUNNER_TEMP/koda-cloud-native/koda_client.dll" --configuration Release --output $app
+          # Published like the release, so this opens the trimmed app people get.
+          dotnet publish src/Koda/Koda.csproj -p:Platform=x64 -r win-x64 --self-contained true -p:KodaUiCheck=true "-p:KodaCloudClientPath=$env:RUNNER_TEMP/koda-cloud-native/koda_client.dll" --configuration Release --output $app
           if ($LASTEXITCODE -ne 0) { throw 'The check did not build.' }
           $env:KODA_CLOUD_LISTEN = '127.0.0.1:18090'
           $env:KODA_CLOUD_PUBLIC_URL = 'http://127.0.0.1:18090'
