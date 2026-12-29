@@ -145,6 +145,7 @@ public sealed partial class MainWindow : Window
         Video.StartTimers();
         Video.Changed += () => dispatch.TryEnqueue(UpdateVideoBar);
         StartCloudBar(dispatch);
+        StartFriends(dispatch);
         Video.Tick += () => dispatch.TryEnqueue(UpdateVideoBarTime);
         Scrubbing.Attach(VideoScrubber, on => _videoScrubbing = on, place => Video.Seek(place), () => Video.HasVideo);
         App.Account.Changed += () => dispatch.TryEnqueue(UpdateVideoSidebar);
@@ -251,8 +252,8 @@ public sealed partial class MainWindow : Window
     private void OnActivated(object sender, WindowActivatedEventArgs args)
     {
         // Windows dims an inactive window's title; ours follows.
-        AppTitle.Foreground = (Brush)Application.Current.Resources[
-            args.WindowActivationState == WindowActivationState.Deactivated ? "TextFillColorTertiaryBrush" : "TextFillColorPrimaryBrush"];
+        AppTitle.Style = Themed.Text("CaptionTextBlockStyle",
+            args.WindowActivationState == WindowActivationState.Deactivated ? "TextFillColorTertiaryBrush" : "TextFillColorPrimaryBrush");
 
         // SetWindowPlacement remembers the normal rectangle before the window is shown,
         // but WinUI activates it normal; the saved maximised state is applied once the
@@ -282,10 +283,15 @@ public sealed partial class MainWindow : Window
         // scaled back up, so its insets are in that layout space too.
         LeftInset.Width = new GridLength(AppWindow.TitleBar.LeftInset / scale / _titleScale);
         RightInset.Width = new GridLength(AppWindow.TitleBar.RightInset / scale / _titleScale);
+        // The search field makes way for the room's button, which is the way back to the room.
+        var beside = RoomButton.Visibility == Visibility.Visible ? RoomButton.ActualWidth + 24 : 0;
+        var free = AppTitleBar.ActualWidth / _titleScale - LeftInset.Width.Value - RightInset.Width.Value - TitleBarLeft.ActualWidth - 8;
+        TitleSearch.Width = Math.Clamp(free - 2 * beside, 120, 420);
 
         var rects = new List<RectInt32>();
-        foreach (var element in new FrameworkElement[] { BackButton, SidebarButton, TitleSearch })
+        foreach (var element in new FrameworkElement[] { BackButton, SidebarButton, TitleSearch, RoomButton })
         {
+            if (element.Visibility == Visibility.Collapsed) continue;
             var bounds = element.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
             rects.Add(new RectInt32(
                 (int)Math.Round(bounds.X * scale), (int)Math.Round(bounds.Y * scale),
@@ -366,6 +372,9 @@ public sealed partial class MainWindow : Window
             case "browse":
                 NavigateRoot(typeof(BrowsePage), null, tag);
                 break;
+            case "friends":
+                NavigateRoot(typeof(FriendsPage), null, tag);
+                break;
             case "search":
                 ShowSearch();
                 break;
@@ -429,6 +438,9 @@ public sealed partial class MainWindow : Window
             case not null when tag.StartsWith("playlist:", StringComparison.Ordinal)
                                 && Guid.TryParse(tag["playlist:".Length..], out var id):
                 NavigateRoot(typeof(UserPlaylistPage), id, tag);
+                break;
+            case not null when tag.StartsWith("shared:", StringComparison.Ordinal):
+                NavigateRoot(typeof(SharedPlaylistPage), tag["shared:".Length..], tag);
                 break;
         }
     }
@@ -536,6 +548,8 @@ public sealed partial class MainWindow : Window
         nameof(PlaylistPage) => "playlists",
         nameof(ArtistPage) => "artists",
         nameof(SettingsPage) or nameof(CloudPage) => "settings",
+        nameof(FriendsPage) or nameof(FriendPage) or nameof(MyCardPage) or nameof(BlendPage) => "friends",
+        nameof(SharedPlaylistPage) => parameter is string shared ? $"shared:{shared}" : null,
         nameof(VideoExplorePage) => "video-explore",
         nameof(VideoListPage) => (parameter as VideoListRequest)?.Kind switch
         {
@@ -611,7 +625,8 @@ public sealed partial class MainWindow : Window
         }
 
         _playlistItems.Clear();
-        var at = Nav.MenuItems.IndexOf(NewPlaylistItem);
+        // Those kept with friends come after the listener's own.
+        var at = Nav.MenuItems.IndexOf(_sharedItems.Count > 0 ? _sharedItems[0] : NewPlaylistItem);
         if (at < 0)
         {
             at = Nav.MenuItems.Count;
@@ -1123,9 +1138,7 @@ public sealed partial class MainWindow : Window
     {
         var liked = Playback.CurrentSong is { } song && App.Library.IsLiked(song);
         LikeIcon.Glyph = liked ? "" : "";
-        LikeIcon.Foreground = liked
-            ? (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
-            : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        Themed.Colour(LikeIcon, liked ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
         var label = liked ? "Remove from Liked" : "Add to Liked";
         ToolTipService.SetToolTip(LikeButton, label);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(LikeButton, label);
@@ -1367,9 +1380,11 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Starts a video and opens its page; the one everything that opens a video goes through.</summary>
-    public void OpenVideo(Koda.Core.Video.Video video)
+    public void OpenVideo(Koda.Core.Video.Video video, double? startAt = null)
     {
-        _ = Video.PlayAsync(video);
+        // Watching together, another video is the room's to put on.
+        if (Video.AsksToStart(video, startAt)) return;
+        _ = Video.PlayAsync(video, startAt);
         if (ContentFrame.Content is not VideoWatchPage)
         {
             NavigateTo(typeof(VideoWatchPage));
@@ -1392,7 +1407,8 @@ public sealed partial class MainWindow : Window
         RebuildVideoPlaylists(on);
 
         // Turned off: nothing of it stays behind, not a video in the bar nor a page of it.
-        if (!on)
+        // What a room watches stays: it was asked for by joining it.
+        if (!on && !Video.IsInRoom)
         {
             if (Video.HasVideo)
             {

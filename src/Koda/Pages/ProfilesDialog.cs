@@ -42,7 +42,7 @@ public static class ProfilesDialog
             dialog.Content = Build(Then);
             try
             {
-                await dialog.ShowAsync();
+                await dialog.OpenAsync();
             }
             catch (Exception)
             {
@@ -78,7 +78,7 @@ public static class ProfilesDialog
             Text = "Each profile has its own likes, playlists, history and Home.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12),
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text(null, "TextFillColorSecondaryBrush"),
         });
 
         foreach (var profile in Profiles.Roster.Profiles)
@@ -112,8 +112,7 @@ public static class ProfilesDialog
         text.Children.Add(new TextBlock
         {
             Text = active ? $"{profile.Subtitle} · Active" : profile.Subtitle,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
         });
@@ -177,7 +176,7 @@ public static class ProfilesDialog
         };
         name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = name.Text.Trim().Length > 0;
 
-        switch (await dialog.ShowAsync())
+        switch (await dialog.OpenAsync())
         {
             case ContentDialogResult.Primary:
                 await Profiles.SwitchAsync(Profiles.Roster.AddDeviceProfile(name.Text).Id);
@@ -202,7 +201,7 @@ public static class ProfilesDialog
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await dialog.OpenAsync() == ContentDialogResult.Primary)
         {
             Profiles.Roster.Update(profile.Id, p => p.Name = name.Text.Trim());
         }

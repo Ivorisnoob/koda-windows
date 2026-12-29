@@ -154,6 +154,8 @@ public sealed partial class CloudAccount : IAsyncDisposable
 
     private void Save()
     {
+        // First: the state says a pull was read, and what it brought of friends comes only once.
+        if (_friendsDirty) SaveFriends();
         var files = Account("account.files");
         var keys = Need(files, "keys");
         Directory.CreateDirectory(_folder);
@@ -225,6 +227,15 @@ public sealed partial class CloudAccount : IAsyncDisposable
         => value["after"] is { } after ? path + "?after=" + after.GetValue<ulong>().ToString(CultureInfo.InvariantCulture) : path;
 
     private async Task FetchChain(string token, CancellationToken ct, ulong? handle = null, Uri? origin = null)
+    {
+        var before = handle is null ? ChainHead() : null;
+        await ReadChain(token, ct, handle, origin);
+        if (before is not null && before != ChainHead()) ChainMoved?.Invoke();
+    }
+
+    private string? ChainHead() => Info() is { } info ? $"{info["head_seq"]}:{Str(info, "keys")}" : null;
+
+    private async Task ReadChain(string token, CancellationToken ct, ulong? handle, Uri? origin)
     {
         bool more;
         do
@@ -375,6 +386,7 @@ public sealed partial class CloudAccount : IAsyncDisposable
     private void DisconnectLocal()
     {
         _secrets.Write(null);
+        CloseFriends(forget: true);
         CloseHandle();
         _savedKeys = null;
         _usesReplica = false;
@@ -386,6 +398,7 @@ public sealed partial class CloudAccount : IAsyncDisposable
 
     private void CloseHandle()
     {
+        CloseFriends(forget: false);
         ClosePlaylists();
         if (_account is not null) Account("account.close");
         _account = null; _origin = null; _token = null;

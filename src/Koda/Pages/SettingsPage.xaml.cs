@@ -116,6 +116,7 @@ public sealed partial class SettingsPage : Page
         CloseToTraySwitch.IsOn = settings.CloseToTray;
         OpenAtLoginSwitch.IsOn = Startup.IsEnabled;
         NotificationsSwitch.IsOn = settings.ShowsSongNotifications;
+        FriendNotificationsSwitch.IsOn = settings.ShowsFriendNotifications;
         RefreshEnergySaver();
 
         YouLyPlusSwitch.IsOn = settings.IsEnabled(LyricsSource.YouLyPlus);
@@ -728,6 +729,12 @@ public sealed partial class SettingsPage : Page
         App.SetCloseToTray(CloseToTraySwitch.IsOn);
     }
 
+    private void OnFriendNotificationsToggled(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        App.Settings.Update(s => s.ShowsFriendNotifications = FriendNotificationsSwitch.IsOn);
+    }
+
     private void OnNotificationsToggled(object sender, RoutedEventArgs e)
     {
         if (!_loaded) return;
@@ -948,8 +955,7 @@ public sealed partial class SettingsPage : Page
         text.Children.Add(new TextBlock
         {
             Text = detail,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         row.Children.Add(text);
@@ -1167,7 +1173,7 @@ public sealed partial class SettingsPage : Page
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot,
         };
-        if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+        if (await confirm.OpenAsync() != ContentDialogResult.Primary)
         {
             return;
         }

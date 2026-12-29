@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Koda.Core;
+using Koda.Core.Cloud;
 using Koda.Interop;
 using Koda.Services;
 using Microsoft.UI.Dispatching;
@@ -90,6 +92,9 @@ public sealed partial class PlaybackService
     /// <summary>Twice a second: scrubbers and SMTC timeline.</summary>
     public event Action? PositionTick;
 
+    /// <summary>The song went to another place: what a scrub or a skip within it does.</summary>
+    public event Action? Sought;
+
     /// <summary>Non-blocking status line for the shell ribbon (never a dialog).</summary>
     public event Action<StatusTone, string>? StatusRaised;
 
@@ -126,7 +131,7 @@ public sealed partial class PlaybackService
         set => Koda.Core.Settings.Current.Update(s => s.Autoplay = value);
     }
 
-    public bool CanNext => _queue.PeekNext(automatic: false) is not null || (Autoplay && CurrentSong is not null);
+    public bool CanNext => _queue.PeekNext(automatic: false) is not null || ((Autoplay || IsFollowing) && CurrentSong is not null);
 
     public bool CanPrev => CurrentSong is not null;
 
@@ -173,7 +178,8 @@ public sealed partial class PlaybackService
     private void ApplyAudioSettings(Koda.Core.Settings settings)
     {
         _player.NormalizesVolume = settings.NormalizesVolume;
-        _player.Crossfades = settings.Crossfades;
+        // In a room everyone's song ends where it ends, so they change together.
+        _player.Crossfades = settings.Crossfades && _roomRole is null;
         _player.CrossfadeSeconds = settings.CrossfadeSeconds;
         // A crossfade turned on near the end needs the next song loaded now, not next song.
         _ = PrepareNextAsync();
@@ -237,7 +243,7 @@ public sealed partial class PlaybackService
     private void WatchForStall(bool sounding)
     {
         // Offline is not a broken stream: the loader carries on by itself when the line is back.
-        if (!_wantsToPlay || !_loaded || _recovering || sounding || CurrentSong is null || !Interop.Network.IsOnline)
+        if (!_wantsToPlay || !_loaded || _recovering || _waitsForRoom || sounding || CurrentSong is null || !Interop.Network.IsOnline)
         {
             _stalledSince = null;
             return;
@@ -294,6 +300,7 @@ public sealed partial class PlaybackService
     {
         var list = context.Count > 0 ? context : [song];
         var index = Math.Max(0, list.ToList().FindIndex(s => s.Id == song.Id));
+        if (AsksToStart(list.Skip(index), () => PlayNowAsync(song, context))) return Task.CompletedTask;
         _queue.Replace(list, index); // repeat stays with the listener, not the list
         QueueChanged?.Invoke();
         return PlayCurrentAsync();
@@ -305,6 +312,13 @@ public sealed partial class PlaybackService
         if (songs.Count == 0)
         {
             return Task.CompletedTask;
+        }
+
+        if (IsFollowing)
+        {
+            var order = songs.ToArray();
+            Random.Shared.Shuffle(order);
+            if (AsksToStart(order, () => ShuffleAsync(songs))) return Task.CompletedTask;
         }
 
         _queue.Replace(songs, Random.Shared.Next(songs.Count), shuffled: true);
@@ -357,6 +371,7 @@ public sealed partial class PlaybackService
     /// <summary>Queue songs right after the current one; with nothing playing they start instead.</summary>
     public Task PlayNextAsync(Song song)
     {
+        if (AsksToAdd([song], playNext: true)) return Task.CompletedTask;
         if (CurrentSong is null)
         {
             return PlayNowAsync(song, [song]);
@@ -372,6 +387,7 @@ public sealed partial class PlaybackService
     /// <summary>Songs to the end of the queue.</summary>
     public void AddToQueue(IReadOnlyList<Song> songs, bool announce = true)
     {
+        if (AsksToAdd(songs, playNext: false)) return;
         if (CurrentSong is null && songs.Count > 0)
         {
             _ = PlayNowAsync(songs[0], songs);
@@ -387,6 +403,7 @@ public sealed partial class PlaybackService
 
     public void Toggle()
     {
+        if (Asks(_wantsToPlay ? new RoomAsk.Pause() : new RoomAsk.Play())) return;
         if (CurrentSong is null)
         {
             return;
@@ -420,6 +437,9 @@ public sealed partial class PlaybackService
         if (_wantsToPlay) Toggle();
     }
 
+    /// <summary>The same, here alone whatever room the songs are in: a video starting is the room's doing, or was asked of it already.</summary>
+    internal void PauseAlone() => ByRoom(Pause);
+
     /// <summary>Starts the songs again, for a video stepping aside.</summary>
     public void Play()
     {
@@ -437,11 +457,13 @@ public sealed partial class PlaybackService
 
         StatusRaised?.Invoke(StatusTone.Fault,
             "No speakers or headphones are connected. Connect one, then press Play.");
+        _failed = true;
         return false;
     }
 
     public async Task NextAsync()
     {
+        if (Asks(new RoomAsk.Next())) return;
         if (CurrentSong is null)
         {
             return;
@@ -469,6 +491,7 @@ public sealed partial class PlaybackService
     /// <summary>Previous restarts the song past its first three seconds.</summary>
     public async Task PreviousAsync()
     {
+        if (Asks(new RoomAsk.Previous())) return;
         if (CurrentSong is null)
         {
             return;
@@ -494,6 +517,7 @@ public sealed partial class PlaybackService
 
     public async Task JumpAsync(Guid id)
     {
+        if (Asks(new RoomAsk.Jump(id.ToString("N")))) return;
         if (_queue.Jump(id))
         {
             await PlayCurrentAsync();
@@ -502,9 +526,11 @@ public sealed partial class PlaybackService
 
     public void SeekSeconds(double seconds)
     {
+        if (Asks(new RoomAsk.Seek(seconds))) return;
         if (_loaded) _player.Seek(Math.Max(0, seconds));
         else _resumeAt = Math.Max(0, seconds);
         PositionTick?.Invoke();
+        Sought?.Invoke();
     }
 
     /// <summary>
@@ -645,6 +671,7 @@ public sealed partial class PlaybackService
             {
                 _wantsToPlay = false;
                 _player.Pause();
+                RoomStopped?.Invoke();
                 PlayStateChanged?.Invoke();
                 SaveQueue();
             }
@@ -682,6 +709,7 @@ public sealed partial class PlaybackService
 
     public void Remove(Guid id)
     {
+        if (Asks(new RoomAsk.Remove([id.ToString("N")]))) return;
         if (_queue.Remove(id))
         {
             QueueEdited();
@@ -690,6 +718,7 @@ public sealed partial class PlaybackService
 
     public void ClearUpcoming()
     {
+        if (Asks(new RoomAsk.HostOnly())) return;
         _queue.ClearUpcoming();
         QueueEdited();
         TrackChanged?.Invoke();
@@ -697,18 +726,27 @@ public sealed partial class PlaybackService
 
     public void MoveUpcoming(int from, int to)
     {
+        if (IsFollowing && _queue.Upcoming.ElementAtOrDefault(from) is { } moved && Asks(new RoomAsk.Move(moved.Id.ToString("N"), to)))
+        {
+            // The list goes back to how it was until the room says otherwise.
+            QueueChanged?.Invoke();
+            return;
+        }
+
         _queue.MoveUpcoming(from, to);
         QueueEdited();
     }
 
     public void SetShuffle(bool on)
     {
+        if (AsksHost()) return;
         _queue.SetShuffle(on);
         QueueEdited();
     }
 
     public void CycleRepeat()
     {
+        if (AsksHost()) return;
         _queue.Repeat = _queue.Repeat switch
         {
             RepeatMode.Off => RepeatMode.All,
@@ -720,6 +758,7 @@ public sealed partial class PlaybackService
 
     public void SetAutoplay(bool on)
     {
+        if (AsksHost()) return;
         Autoplay = on;
         QueueEdited();
         TrackChanged?.Invoke();
@@ -745,7 +784,8 @@ public sealed partial class PlaybackService
     /// <summary>Load and play the queue's current song. <paramref name="fade"/> is a change of
     /// song the listener asked for: with crossfade on, the song playing fades out quickly while
     /// this one loads and fades in. A reload of the same song after a failure never fades.</summary>
-    private async Task PlayCurrentAsync(double resumeAt = 0, bool fade = true)
+    /// <param name="keepUp">Nobody waits for this load: the song starts where it has got to by then.</param>
+    private async Task PlayCurrentAsync(double resumeAt = 0, bool fade = true, bool keepUp = false)
     {
         if (_queue.Current is not { } item)
         {
@@ -754,6 +794,7 @@ public sealed partial class PlaybackService
 
         var song = item.Song;
         var generation = ++_generation;
+        var began = Stopwatch.GetTimestamp();
         // The old song leaves now, not when the new one has resolved: a skip is heard at once.
         var fadeIn = fade && _player.FadesSkips ? Player.SkipFadeSeconds : 0;
         _player.Leave(fadeIn);
@@ -762,6 +803,7 @@ public sealed partial class PlaybackService
         _resolving = true;
         _wantsToPlay = true;
         _failedOnce = false;
+        _failed = _waitsForRoom = false;
         _stalledSince = null;
         _resumeAt = resumeAt;
         _queue.TrimHistory(keeping: 50);
@@ -793,6 +835,7 @@ public sealed partial class PlaybackService
             if (generation != _generation) return;
             _resolving = false;
             _wantsToPlay = false;
+            _failed = true;
             PlayStateChanged?.Invoke();
             Report(error);
             return;
@@ -804,6 +847,12 @@ public sealed partial class PlaybackService
         }
 
         _currentStream = stream;
+        if (keepUp)
+        {
+            resumeAt += Stopwatch.GetElapsedTime(began).TotalSeconds;
+            if ((stream.Duration ?? song.Duration) is > 0 and var length) resumeAt = Math.Min(resumeAt, Math.Max(0, length - .25));
+        }
+
         // The start position travels with the load: the media opens a moment later, and the
         // song must not sound its first second before it moves.
         _player.Load(stream, song, item.Id, resumeAt, fadeIn);
@@ -986,7 +1035,8 @@ public sealed partial class PlaybackService
     /// the songs the listener asked to hear less of.</summary>
     private async Task ExtendWithRadioAsync(bool thenAdvance)
     {
-        if (_extending || _queue.Items.Count == 0)
+        // What comes next in a room is its host's.
+        if (_extending || _queue.Items.Count == 0 || IsFollowing)
         {
             return;
         }
@@ -1043,6 +1093,12 @@ public sealed partial class PlaybackService
         if (Koda.Core.Playback.TrackEnd.LooksEarly(PositionSeconds, DurationSeconds))
         {
             await RecoverAsync("the audio stream ended early");
+            return;
+        }
+
+        if (IsFollowing)
+        {
+            EndedInRoom();
             return;
         }
 
@@ -1139,6 +1195,7 @@ public sealed partial class PlaybackService
         {
             _wantsToPlay = false;
             _resolving = false;
+            _failed = true;
             _player.Pause();
             PlayStateChanged?.Invoke();
             if (!EnsureOutput()) return;
@@ -1177,7 +1234,7 @@ public sealed partial class PlaybackService
             if (generation == _generation && CurrentSong?.Id == song.Id)
             {
                 reloaded = true;
-                await PlayCurrentAsync(resumeAt: resumeAt, fade: false);
+                await PlayCurrentAsync(resumeAt: resumeAt, fade: false, keepUp: IsFollowing);
             }
         }
         finally
@@ -1201,6 +1258,8 @@ public sealed partial class PlaybackService
 
     private void SaveQueue()
     {
+        // The room's queue isn't the listener's: theirs stays saved until they leave.
+        if (IsFollowing) return;
         try
         {
             var state = new SavedState(_queue.Save(), PositionSeconds);

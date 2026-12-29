@@ -74,6 +74,12 @@ public partial class App : Application
 
         // A crash leaves its real reason in the crash log (the Windows event log only shows 0xc000027b).
         UnhandledException += (_, e) => WriteCrash($"{e.Message}\n{e.Exception}");
+        // What failed with nobody waiting for it, such as a code that couldn't be drawn, is written down too.
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            if (e.Exception.Flatten().InnerExceptions.Any(error => error is not (OperationCanceledException or HttpRequestException or IOException)))
+                WriteCrash($"unobserved: {e.Exception}");
+        };
         DebugSettings.XamlResourceReferenceFailed += (_, e) => WriteCrash($"resource: {e.Message}");
         DebugSettings.BindingFailed += (_, e) => System.Diagnostics.Debug.WriteLine(e.Message);
     }
@@ -175,6 +181,9 @@ public partial class App : Application
                 HandleArguments(shell, pending);
             }
         }));
+#if KODA_UI_CHECK
+        UiCheck.Start();
+#endif
     }
 
     /// <summary>Shell activations that arrive as arguments: Jump List tasks and koda:// links.</summary>

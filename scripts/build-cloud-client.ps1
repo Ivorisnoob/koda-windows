@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)] [string] $Destination
 )
 $ErrorActionPreference = 'Stop'
-$pin = '092e4f43a7b53f64d245a0f8dae15c3ec331cf53'
+$pin = 'ace3a0f05f2fc09fa81e8cebbdc02fb27e3fe244'
 $target = switch ($Architecture) {
     'x64' { 'x86_64-pc-windows-msvc' }
     'arm64' { 'aarch64-pc-windows-msvc' }

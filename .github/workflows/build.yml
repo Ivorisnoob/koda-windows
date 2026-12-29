@@ -42,7 +42,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Ivorisnoob/koda-cloud
-          ref: 092e4f43a7b53f64d245a0f8dae15c3ec331cf53
+          ref: ace3a0f05f2fc09fa81e8cebbdc02fb27e3fe244
           path: disposable-cloud
 
       - uses: actions/setup-go@v5
@@ -124,3 +124,92 @@ jobs:
           name: Koda-portable-${{ github.event_name == 'pull_request' && format('pr{0}', github.event.number) || github.ref_name }}-${{ github.sha }}
           path: artifacts/release/*.zip
           if-no-files-found: error
+
+  # The app itself on a real desktop, with a friend on a Koda Cloud of its own: what only shows
+  # when a screen is opened (a code that isn't drawn, a dialog that throws) fails here.
+  screens:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Build the Koda Cloud client
+        shell: pwsh
+        run: ./scripts/build-cloud-client.ps1 -Destination "$env:RUNNER_TEMP/koda-cloud-native"
+
+      - name: Check out the matching disposable Cloud server
+        uses: actions/checkout@v4
+        with:
+          repository: Ivorisnoob/koda-cloud
+          ref: ace3a0f05f2fc09fa81e8cebbdc02fb27e3fe244
+          path: disposable-cloud
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: disposable-cloud/server/go.mod
+          cache-dependency-path: disposable-cloud/server/go.sum
+
+      - name: Build the Cloud server
+        shell: pwsh
+        working-directory: disposable-cloud/server
+        run: go build -o "$env:RUNNER_TEMP/koda-cloud-smoke.exe" ./cmd/koda-cloud
+
+      - name: Open every screen
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Display: $_" }
+          $app = Join-Path $env:RUNNER_TEMP 'koda-ui-check'
+          $shots = Join-Path $env:RUNNER_TEMP 'koda-screens'
+          dotnet build src/Koda/Koda.csproj -p:Platform=x64 -p:KodaUiCheck=true "-p:KodaCloudClientPath=$env:RUNNER_TEMP/koda-cloud-native/koda_client.dll" --configuration Release --output $app
+          if ($LASTEXITCODE -ne 0) { throw 'The check did not build.' }
+          $env:KODA_CLOUD_LISTEN = '127.0.0.1:18090'
+          $env:KODA_CLOUD_PUBLIC_URL = 'http://127.0.0.1:18090'
+          $env:KODA_CLOUD_DATA_DIR = Join-Path $env:RUNNER_TEMP ("koda-ui-cloud-" + [guid]::NewGuid())
+          $env:KODA_UI_CHECK = $env:KODA_CLOUD_PUBLIC_URL
+          $server = Start-Process -FilePath (Join-Path $env:RUNNER_TEMP 'koda-cloud-smoke.exe') -PassThru -WindowStyle Hidden
+          $themes = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          $failed = @()
+          try {
+            Start-Sleep -Seconds 2
+            # Friends' screens; then the others with Koda set to the theme Windows isn't in, both ways round.
+            foreach ($part in @(@('friends', 1), @('older', 1), @('older', 0))) {
+              $name = "$($part[0]), Windows $(if ($part[1]) { 'light' } else { 'dark' })"
+              if (-not (Test-Path $themes)) { New-Item $themes -Force | Out-Null }
+              Set-ItemProperty $themes AppsUseLightTheme $part[1] -Type DWord
+              Set-ItemProperty $themes SystemUsesLightTheme $part[1] -Type DWord
+              $env:KODA_UI_CHECK_PART = $part[0]
+              $env:KODA_UI_CHECK_FOLDER = Join-Path $shots $name
+              $env:KODA_DATA = Join-Path $env:RUNNER_TEMP "koda-ui-data $name"
+              New-Item -ItemType Directory -Force $env:KODA_DATA, $env:KODA_UI_CHECK_FOLDER | Out-Null
+              Write-Host "=== $name"
+              $koda = Start-Process -FilePath (Join-Path $app 'Koda.exe') -PassThru
+              if (-not $koda.WaitForExit(330000)) { Stop-Process -Id $koda.Id -Force -ErrorAction SilentlyContinue }
+              Get-Content (Join-Path $env:KODA_UI_CHECK_FOLDER 'check.txt') -ErrorAction SilentlyContinue
+              Get-Content (Join-Path $env:KODA_DATA 'crash.txt') -ErrorAction SilentlyContinue
+              if ($koda.ExitCode -ne 0) { $failed += "$name ended with $($koda.ExitCode)" }
+              # Into the log as well, for a reader who can see that and not the uploaded files.
+              foreach ($shot in Get-ChildItem $env:KODA_UI_CHECK_FOLDER -Filter *.jpg) {
+                $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($shot.FullName))
+                Write-Host "SHOT $($part[0])$($part[1]) $($shot.Name)"
+                for ($i = 0; $i -lt $text.Length; $i += 6000) { Write-Host ("B64 " + $text.Substring($i, [Math]::Min(6000, $text.Length - $i))) }
+              }
+            }
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id }
+          }
+          if ($failed) { throw ($failed -join '; ') }
+
+      - name: Upload the screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Koda-screens
+          path: ${{ runner.temp }}/koda-screens/**/*.jpg
+          if-no-files-found: ignore
+          retention-days: 7

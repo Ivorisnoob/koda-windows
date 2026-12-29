@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Koda.Core.Cloud;
 using Koda.Core.Video;
 using Koda.Helpers;
 using Koda.Playback;
@@ -66,6 +67,8 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         base.OnNavigatedTo(args);
         Player.Changed += OnChanged;
         Player.Tick += OnTick;
+        CloudHost.FriendsChanged += DrawTogether;
+        CloudHost.RoomChanged += DrawTogether;
         Player.Attach(Picture);
         UpNextLoading.Content = Skeletons.Rows(5);
         ApplyLayout();
@@ -79,6 +82,8 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         base.OnNavigatedFrom(args);
         Player.Changed -= OnChanged;
         Player.Tick -= OnTick;
+        CloudHost.FriendsChanged -= DrawTogether;
+        CloudHost.RoomChanged -= DrawTogether;
         _hideTimer.Stop();
         SetCursorHidden(false);
         if (_immersive) SetImmersive(false);
@@ -144,12 +149,14 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         var playLabel = playing ? "Pause" : "Play";
         ToolTipService.SetToolTip(PlayButton, $"{playLabel} (K)");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PlayButton, playLabel);
-        NextButton.IsEnabled = Player.Next is not null;
+        // Following a room, the next one is the room's to know.
+        NextButton.IsEnabled = Player.Next is not null || Player.IsFollowing;
+        DrawQueue();
+        DrawTogether();
         MuteIcon.Glyph = Player.IsMuted ? "" : "";
 
-        CaptionsIcon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
-            Player.CaptionsOn ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush"];
-        var caption = Player.CurrentCaption;
+        Themed.Colour(CaptionsIcon, Player.CaptionsOn ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
+        var caption = Player.IsTranslating ? $"Translating into {Player.Translation?.Name}…" : Player.CurrentCaption;
         CaptionText.Text = caption;
         CaptionBox.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -230,12 +237,12 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         Marks.Children.Clear();
         if (duration <= 0 || width <= 0) return;
 
-        var skipBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"];
+        var skipped = Themed.Paint("Rectangle", null, ("Fill", "SystemFillColorCautionBrush"));
         foreach (var segment in segments)
         {
             var left = Math.Clamp(segment.Start / duration, 0, 1) * width;
             var right = Math.Clamp(segment.End / duration, 0, 1) * width;
-            var bar = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = Math.Max(2, right - left), Height = 4, Fill = skipBrush, Opacity = 0.85 };
+            var bar = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = Math.Max(2, right - left), Height = 4, Style = skipped, Opacity = 0.85 };
             Canvas.SetLeft(bar, left);
             Marks.Children.Add(bar);
         }
@@ -336,8 +343,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
                 Padding = new Thickness(8, 2, 8, 3),
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(1),
-                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-                Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                Style = Themed.Card(),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Child = new TextBlock { Text = rows[i].Keys, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas") },
             };
@@ -359,7 +365,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         };
         try
         {
-            await dialog.ShowAsync();
+            await dialog.OpenAsync();
         }
         catch (Exception)
         {
@@ -410,6 +416,62 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         UpNextLoading.Content = null;
         UpNextList.ItemsSource = watch.Related.Videos.Take(24).Select(BuildRow).ToArray();
     }
+
+    // MARK: the queue
+
+    private readonly System.Collections.ObjectModel.ObservableCollection<VideoQueueItem> _queue = [];
+    private bool _draggingQueue;
+
+    private void DrawQueue()
+    {
+        if (_draggingQueue) return;
+        var queue = Player.Queue;
+        QueueSection.Visibility = queue.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        QueueTitle.Text = queue.Count == 1 ? "Queue" : $"Queue · {queue.Count}";
+        QueueList.ItemsSource ??= _queue;
+        if (_queue.SequenceEqual(queue)) return;
+        _queue.Clear();
+        foreach (var item in queue) _queue.Add(item);
+    }
+
+    private void OnClearQueueClick(object sender, RoutedEventArgs e) => Player.ClearQueue();
+
+    private void OnQueueClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is VideoQueueItem item) _ = Player.PlayFromQueueAsync(item.Id);
+    }
+
+    private void OnQueueDragStarting(object sender, DragItemsStartingEventArgs e) => _draggingQueue = true;
+
+    private void OnQueueDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        _draggingQueue = false;
+        if (args.Items.FirstOrDefault() is VideoQueueItem moved && _queue.IndexOf(moved) is var to and >= 0) Player.MoveInQueue(moved.Id, to);
+        DrawQueue();
+    }
+
+    private void OnQueueMenu(UIElement sender, ContextRequestedEventArgs args)
+    {
+        var item = (args.OriginalSource as FrameworkElement)?.DataContext as VideoQueueItem ?? (args.OriginalSource as ListViewItem)?.Content as VideoQueueItem;
+        if (item is null) return;
+        args.Handled = true;
+        var menu = new MenuFlyout();
+        menu.Items.Add(SongMenu.Item("Play now", "\uE768", () => _ = Player.PlayFromQueueAsync(item.Id)));
+        menu.Items.Add(SongMenu.Item("Play next", "\uE8A5", () => Player.MoveInQueue(item.Id, 0)));
+        menu.Items.Add(SongMenu.Item("Remove from queue", "\uE738", () => Player.RemoveFromQueue(item.Id)));
+        if (args.TryGetPosition(QueueList, out var at)) menu.ShowAt(QueueList, at); else menu.ShowAt((FrameworkElement)args.OriginalSource);
+    }
+
+    // MARK: with friends
+
+    private void DrawTogether()
+    {
+        var inRoom = CloudHost.Room is { Room: not null } or { Joining: not null };
+        TogetherButton.Visibility = inRoom || (Friends.FriendsUi.CanSend && Player.Current is { IsLive: false }) ? Visibility.Visible : Visibility.Collapsed;
+        TogetherText.Text = inRoom ? "Room" : "Watch together";
+    }
+
+    private void OnTogetherClick(object sender, RoutedEventArgs e) => Friends.FriendsUi.StartRoom([]);
 
     /// <summary>An Up Next row: a native list row that takes hover, focus and right-click.</summary>
     private Button BuildRow(VideoModel video)
@@ -682,7 +744,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
 
     private void OnNextClick(object sender, RoutedEventArgs e)
     {
-        if (Player.Next is { } next) App.Shell?.OpenVideo(next);
+        _ = Player.NextAsync();
     }
 
     private void OnMuteClick(object sender, RoutedEventArgs e) => Player.IsMuted = !Player.IsMuted;
@@ -700,6 +762,27 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         if (Player.CaptionTracks.Length == 0) App.Shell?.Note("This video has no captions");
     }
 
+    /// <summary>Captions in another language: the likely ones first, the rest one level down.</summary>
+    private static MenuFlyoutSubItem TranslateMenu()
+    {
+        var menu = new MenuFlyoutSubItem { Text = "Auto-translate captions", Icon = new FontIcon { Glyph = "\uF2B7" } };
+        var source = CaptionTracks.TranslationSource(Player.CaptionTracks, Player.CaptionsOn ? Player.CaptionTrack : null)?.Language;
+        var (suggested, others) = CaptionLanguage.Menu(source, App.Settings.CaptionTranslation, Windows.System.UserProfile.GlobalizationPreferences.Languages);
+        foreach (var language in suggested) menu.Items.Add(Item(language));
+        if (suggested.Length > 0) menu.Items.Add(new MenuFlyoutSeparator());
+        var more = new MenuFlyoutSubItem { Text = "More languages" };
+        foreach (var language in others) more.Items.Add(Item(language));
+        menu.Items.Add(more);
+        return menu;
+
+        static RadioMenuFlyoutItem Item(CaptionLanguage language)
+        {
+            var item = new RadioMenuFlyoutItem { Text = language.Name, GroupName = "VideoCaptions", IsChecked = Player.CaptionsOn && Player.Translation?.Id == language.Id };
+            item.Click += (_, _) => _ = Player.TranslateCaptionsAsync(language);
+            return item;
+        }
+    }
+
     private void OnTheaterClick(object sender, RoutedEventArgs e) => ToggleTheater();
 
     private void OnFullScreenClick(object sender, RoutedEventArgs e) => SetImmersive(!_immersive);
@@ -708,8 +791,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
     {
         if (Player.Next is { } next)
         {
-            Player.CancelAutoplay();
-            App.Shell?.OpenVideo(next);
+            _ = Player.PlayNextNowAsync();
         }
     }
 
@@ -725,6 +807,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
             send.Click += async (_, _) => await CloudSendDialog.ShowAsync(new("video", current.Id, current.Title,
                 current.Channel?.Name ?? "", current.Thumbnail?.Url.ToString(), current.Duration is { } duration ? (long)(duration * 1000) : null));
             SettingsMenu.Items.Add(send);
+            if (Friends.FriendsUi.CanSend) SettingsMenu.Items.Add(Friends.FriendsUi.SendMenuItem(CloudItem.Of(current)));
         }
         var quality = new MenuFlyoutSubItem { Text = "Quality", Icon = new FontIcon { Glyph = "" } };
         quality.Items.Add(QualityItem("Auto", 0));
@@ -781,13 +864,14 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
                 {
                     Text = track.IsAutomatic ? $"{track.Name} (auto)" : track.Name,
                     GroupName = "VideoCaptions",
-                    IsChecked = Player.CaptionsOn && Player.CaptionTrack == track,
+                    IsChecked = Player.CaptionsOn && Player.CaptionTrack == track && Player.Translation is null,
                 };
                 item.Click += (_, _) => _ = Player.SelectCaptionAsync(track);
                 captions.Items.Add(item);
             }
 
             SettingsMenu.Items.Add(captions);
+            if (Player.CaptionTracks.Any(track => track.IsTranslatable)) SettingsMenu.Items.Add(TranslateMenu());
         }
 
         if (Player.Watch?.Chapters is { Length: > 0 })
@@ -897,7 +981,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
             Height = 36,
             CornerRadius = new CornerRadius(18),
             VerticalAlignment = VerticalAlignment.Top,
-            Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
         };
         if (comment.Avatar is { } url)
         {
@@ -909,8 +993,7 @@ public sealed partial class VideoWatchPage : Page, IVideoPage
         text.Children.Add(new TextBlock
         {
             Text = $"{comment.Author}  ·  {comment.Published}",
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
         });
         text.Children.Add(new TextBlock { Text = comment.Text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
         Grid.SetColumn(text, 1);

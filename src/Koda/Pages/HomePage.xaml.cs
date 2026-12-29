@@ -43,6 +43,8 @@ public sealed partial class HomePage : Page
     public HomePage()
     {
         InitializeComponent();
+        // Straight in the panel: a holder around it would keep its spacing with nobody listening.
+        Sections.Children.Insert(Sections.Children.IndexOf(Shelves), new Friends.ListeningShelf(Scroll));
         SongMenu.Attach(Picks, () => _state?.Picks ?? []);
     }
 

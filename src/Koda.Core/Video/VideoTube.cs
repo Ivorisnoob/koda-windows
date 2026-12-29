@@ -209,9 +209,53 @@ public sealed partial class YouTubeMusic
             var name = track["name"].Text();
             var kind = track["kind"].String;
             list.Add(new VideoCaptionTrack(language, string.IsNullOrWhiteSpace(name) ? language : name,
-                kind == "asr", new Uri(url.Contains('?') ? url + "&fmt=vtt" : url + "?fmt=vtt")));
+                kind == "asr", new Uri(url.Contains('?') ? url + "&fmt=vtt" : url + "?fmt=vtt"), track["isTranslatable"].Bool ?? true));
         }
 
         return [.. list];
+    }
+
+    /// <summary>The cues of a caption track.</summary>
+    public async Task<CaptionCue[]> VideoCaptionCuesAsync(VideoCaptionTrack track, bool plain = false, CancellationToken cancellation = default)
+    {
+        // SubRip for a translation: the WebVTT of auto-generated captions repeats every line as it scrolls.
+        var url = plain ? new Uri(System.Text.RegularExpressions.Regex.Replace(track.Url.AbsoluteUri, "&(fmt|tlang)=[^&]*", "") + "&fmt=srt") : track.Url;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("User-Agent", Clients.BrowserUserAgent);
+            using var response = await _http.SendAsync(request, cancellation);
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests) throw MusicException.RateLimited();
+            if (!response.IsSuccessStatusCode) throw MusicException.BadResponse((int)response.StatusCode);
+            return CaptionCue.Read(await response.Content.ReadAsStringAsync(cancellation));
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException || (e is OperationCanceledException && !cancellation.IsCancellationRequested))
+        {
+            throw MusicException.Network(e.Message);
+        }
+    }
+
+    /// <summary>
+    /// Translated cues of <paramref name="track"/>, handed over as they come: more of it as playback
+    /// gets near. Returns once the track is done, and throws when YouTube won't translate it.
+    /// </summary>
+    public async Task TranslateCaptionsAsync(VideoCaptionTrack track, string language, Func<double> position, Action<CaptionCue[]> deliver, CancellationToken cancellation)
+    {
+        var plan = new CaptionTranslationPlan(await VideoCaptionCuesAsync(track, plain: true, cancellation));
+        await CaptionTranslator.FollowAsync(plan, language, position, deliver, TranslateAsync, cancellation);
+
+        async Task<string> TranslateAsync(string text)
+        {
+            try { return await AskAsync(text); }
+            catch (MusicException error) when (error.Kind == MusicException.Reason.BadResponse && CaptionTranslator.WithoutSymbols(text) is var plain && plain != text && plain.Trim().Length > 0)
+            {
+                return await AskAsync(plain);
+            }
+        }
+
+        // Always signed out: it is a comment action, and nothing about watching with captions is
+        // done in the account's name.
+        async Task<string> AskAsync(string text) => CaptionTranslator.TranslatedText(await _api.WebAsync("comment/perform_comment_action",
+            new JsonObject { ["actions"] = new JsonArray(CaptionTranslator.Action(text, language)) }, cancellation, Signing.Anonymous)) ?? throw MusicException.BadResponse(200);
     }
 }

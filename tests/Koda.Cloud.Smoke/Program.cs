@@ -8,7 +8,7 @@ if (args.Length != 1 || !Uri.TryCreate(args[0], UriKind.Absolute, out var uri) |
     throw new ArgumentException("Use a disposable Cloud server on this machine.");
 
 var scratch = Directory.CreateTempSubdirectory("koda-cloud-smoke").FullName;
-using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(8));
 var token = deadline.Token;
 var first = new MemorySecrets();
 var second = new MemorySecrets();
@@ -167,6 +167,8 @@ try
         row?["active"]?.GetValue<bool>() == false), "device can be removed");
     await source.DeleteCloudAccountAsync(token);
     Require(first.Read() is null, "account deletion clears local credentials");
+
+    FriendsScenario.Run(root, scratch, token);
 }
 finally { Directory.Delete(scratch, recursive: true); }
 
@@ -175,11 +177,4 @@ static void Require(bool condition, string check)
 {
     if (!condition) throw new InvalidOperationException(check);
     Console.WriteLine($"PASS: {check}");
-}
-
-sealed class MemorySecrets : ISecretStore
-{
-    private string? _secret;
-    public string? Read() => _secret;
-    public void Write(string? value) => _secret = value;
 }

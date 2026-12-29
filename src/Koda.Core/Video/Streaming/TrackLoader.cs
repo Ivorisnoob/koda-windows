@@ -41,6 +41,8 @@ public sealed class TrackLoader : IDisposable
 
     /// <summary>Set while a segment given up waits for its new size.</summary>
     private TaskCompletionSource? _deciding;
+    /// <summary>Another size was asked for since <see cref="_target"/> last followed.</summary>
+    private bool _isChosenAnew;
     private Run? _run;
 
     /// <summary>A chosen size can't be joined mid-play (its segments fall elsewhere): the source
@@ -121,6 +123,7 @@ public sealed class TrackLoader : IDisposable
         {
             _top = top;
             _pinned = pinned;
+            _isChosenAnew = true;
             for (var i = 0; i < _assigned.Length; i++)
             {
                 if (i == _cursor || _assigned[i] is not { } was) continue;
@@ -177,7 +180,13 @@ public sealed class TrackLoader : IDisposable
                 stop.ThrowIfCancellationRequested();
                 await FollowQualityAsync(stop).ConfigureAwait(false);
                 Run? run;
-                lock (_gate) _run = run = Plan(stop);
+                lock (_gate)
+                {
+                    // Chosen just now: planning first would fetch what comes next in the old size.
+                    if (_isChosenAnew) continue;
+                    _run = run = Plan(stop);
+                }
+
                 if (run is null)
                 {
                     await _signal.WaitAsync(stop).ConfigureAwait(false);
@@ -237,8 +246,9 @@ public sealed class TrackLoader : IDisposable
             for (long size = segment.Length; last < most && size < MostPerRequest; size += rendition.Segments[last].Length)
             {
                 var next = last + 1;
+                // Not on into the next in this one's size when another was chosen meanwhile.
                 if (rendition.Segments[next].Offset != rendition.Segments[last].Offset + rendition.Segments[last].Length
-                    || (_assigned[next] ?? rendition) != rendition || _store.Has(rendition, next)
+                    || (_assigned[next] ?? _target) != rendition || _store.Has(rendition, next)
                     || rendition.Segments[next].Start - from > TimeAhead || held + size > MostAhead)
                 {
                     break;
@@ -327,6 +337,7 @@ public sealed class TrackLoader : IDisposable
             bool pinned;
             lock (_gate)
             {
+                _isChosenAnew = false;
                 (target, top, pinned) = (_target, _top, _pinned);
                 var sizes = _ladder.Where(f => f.Lines <= top.Lines).ToArray();
                 if (sizes.Length == 0) return;

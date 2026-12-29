@@ -134,6 +134,9 @@ public sealed class Player : IDisposable
         }
     }
 
+    /// <summary>The main song's speed, nudged to close a small gap with a room. Every new song starts at 1.</summary>
+    public double Rate { set { if (_main is { } main) main.Rate = value; } }
+
     /// <summary>Bring loud masters down to YouTube's loudness target.</summary>
     public bool NormalizesVolume
     {

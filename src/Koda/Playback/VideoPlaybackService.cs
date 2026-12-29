@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Koda.Core;
+using Koda.Core.Cloud;
 using Koda.Core.Video;
 using Koda.Core.Video.Streaming;
 using Koda.Helpers;
@@ -35,14 +36,13 @@ namespace Koda.Playback;
 /// inside the playing source, and expired links and dropped connections are mended under it.
 /// What reaches this class is only what can't be mended there.
 /// </summary>
-public sealed class VideoPlaybackService
+public sealed partial class VideoPlaybackService
 {
     public static VideoPlaybackService Instance { get; } = new();
 
     private readonly MediaPlayer _player = new() { AutoPlay = false };
     private readonly SmoothMotionPlayback _smooth;
     private double _smoothAudioDelay;
-    private readonly HttpClient _http = new();
     private readonly ConnectionSpeed _speed = new();
     private DispatcherQueueTimer? _tick;
     private DispatcherQueueTimer? _sync;
@@ -113,7 +113,7 @@ public sealed class VideoPlaybackService
     private int _recoverAttempts;
     private DateTimeOffset _bufferingSince = DateTimeOffset.MaxValue;
     private bool _musicPausedForVideo;
-    private List<(double Start, double End, string Text)> _cues = [];
+    private CaptionCue[] _cues = [];
     private VideoCaptionTrack[] _captionTracks = [];
     private VideoCaptionTrack? _captionTrack;
     private string _caption = "";
@@ -135,7 +135,6 @@ public sealed class VideoPlaybackService
         _player.MediaFailed += (_, args) => OnDispatch(() => OnFailed(args));
         _player.PlaybackSession.PlaybackStateChanged += (_, _) => OnDispatch(OnStateChanged);
         NetworkInformation.NetworkStatusChanged += _ => OnDispatch(OnNetworkChanged);
-        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", ClientProfiles.Default.BrowserUserAgent);
     }
 
     // MARK: State
@@ -190,7 +189,8 @@ public sealed class VideoPlaybackService
     /// <summary>The seconds left before Up Next starts by itself; 0 when no countdown is running.</summary>
     public int AutoplaySeconds => _autoplaySeconds;
 
-    public Video? Next => Watch?.Next;
+    /// <summary>What plays after this one: the listener's queue, else YouTube's pick.</summary>
+    public Video? Next => _videoQueue.Count > 0 ? _videoQueue[0].Video : IsFollowing ? null : Watch?.Next;
 
     /// <summary>SponsorBlock's marks for this video, for the scrubber; empty when off or none.</summary>
     public IReadOnlyList<SkipSegment> SkipSegments => App.Settings.SkipsSponsors ? _segments : [];
@@ -253,6 +253,9 @@ public sealed class VideoPlaybackService
     /// <summary>Raised about twice a second while a video is loaded, for the scrubber.</summary>
     public event Action? Tick;
 
+    /// <summary>The video went to another place.</summary>
+    internal event Action? Sought;
+
     /// <summary>A video finished; the watch page shows its end screen.</summary>
     public event Action? Ended;
 
@@ -282,6 +285,14 @@ public sealed class VideoPlaybackService
 
     public async Task PlayAsync(Video video, double? startAt = null)
     {
+        // The page of the video a room watches asks for nothing new.
+        if (IsFollowing && Current?.Id == video.Id && !_byRoom)
+        {
+            if (startAt is { } place) Seek(place);
+            return;
+        }
+
+        if (AsksToStart(video, startAt)) return;
         if (Current?.Id == video.Id && _player.Source is not null && Error is null)
         {
             if (startAt is { } position) Seek(position);
@@ -291,7 +302,10 @@ public sealed class VideoPlaybackService
             return;
         }
 
+        _endedInRoom = false;
         Current = video;
+        if (_occurrence.Video != video.Id) _occurrence = (Guid.NewGuid(), video.Id);
+        _videoQueue.RemoveAll(item => item.Video.Id == video.Id);
         _vp9Failed = false;
         _pinned = false;
         _lostConnection = false;
@@ -306,13 +320,15 @@ public sealed class VideoPlaybackService
         _captionTrack = null;
         _captionTracks = [];
         _cues = [];
+        StopTranslating();
+        Translation = null;
         CaptionsOn = false;
         _recoverAttempts = 0;
         _lastSavedPosition = -1;
         Quality = App.Settings.VideoQuality;
         CancelAutoplay();
         _musicPausedForVideo |= PlaybackService.Instance.IsPlaying;
-        PlaybackService.Instance.Pause();
+        PlaybackService.Instance.PauseAlone();
         Changed?.Invoke();
         await OpenAsync(video, startAt ?? App.Library.ProgressOf(video.Id)?.ResumeAt ?? 0, Quality, record: true);
     }
@@ -381,7 +397,8 @@ public sealed class VideoPlaybackService
     {
         var last = _lastTickPosition;
         _lastTickPosition = position;
-        if (!App.Settings.SkipsSponsors || _segments.Length == 0 || !IsPlaying) return;
+        // Everyone in a room sees the same: only its host's player skips.
+        if (!App.Settings.SkipsSponsors || _segments.Length == 0 || !IsPlaying || IsFollowing) return;
         if (position < last || position - last > 2) return;
         var segment = _segments.FirstOrDefault(s => last <= s.Start + 0.05 && position >= s.Start && position < s.End - 0.5);
         if (segment is null) return;
@@ -563,6 +580,8 @@ public sealed class VideoPlaybackService
             // A source that refuses a rate still plays at 1x.
         }
 
+        KeepUp();
+
         // Opened paused, the player still reads zero: put it where the video is.
         // The same goes for a seek made while it was opening.
         if (!_shouldPlay || Math.Abs(_pendingPosition - _openedAt) > 0.5) Seek(_pendingPosition, precise: true);
@@ -661,12 +680,15 @@ public sealed class VideoPlaybackService
     private void OnEnded()
     {
         if (_source is null || (_waitingFor is { } at && at < _duration - 1)) return; // a seek away from the end got in first
-        _shouldPlay = false;
+        // The room moves on by itself: stopped here, it would only be told to play from the top.
+        _endedInRoom = IsFollowing;
+        _shouldPlay = _endedInRoom;
         UpdateSmoothMotion();
         SaveProgress(force: true);
         Ended?.Invoke();
         Changed?.Invoke();
-        if (App.Settings.AutoplaysVideos && Watch?.Next is not null) BeginAutoplay();
+        // A queue plays on even with Autoplay off: it is what the listener lined up.
+        if (!IsFollowing && Next is not null && (App.Settings.AutoplaysVideos || _videoQueue.Count > 0)) BeginAutoplay();
     }
 
     private void OnFailed(MediaPlayerFailedEventArgs args)
@@ -735,6 +757,7 @@ public sealed class VideoPlaybackService
 
     public void TogglePlay()
     {
+        if (Asks(IsPlaying ? new RoomAsk.Pause() : new RoomAsk.Play())) return;
         VideoTrace.Write($"toggle loading={IsLoading} source={_player.Source is not null} {Snapshot()}");
         if (!HasVideo || _player.Source is null) return;
         if (IsPlaying)
@@ -746,7 +769,8 @@ public sealed class VideoPlaybackService
         else
         {
             _musicPausedForVideo |= PlaybackService.Instance.IsPlaying;
-            PlaybackService.Instance.Pause();
+            PlaybackService.Instance.PauseAlone();
+            CancelAutoplay();
             _shouldPlay = true;
             PlayCore();
         }
@@ -762,7 +786,7 @@ public sealed class VideoPlaybackService
     /// </summary>
     public void Seek(double seconds, bool precise = false)
     {
-        if (!HasVideo) return;
+        if (!HasVideo || Asks(new RoomAsk.Seek(seconds))) return;
         _smooth.Reset();
         var duration = Duration;
         var position = Math.Max(0, duration > 0 ? Math.Min(seconds, duration) : seconds);
@@ -770,6 +794,7 @@ public sealed class VideoPlaybackService
         if (IsLoading)
         {
             // Not open yet: the place is taken when it is.
+            _keepUpSince = null;
             _pendingPosition = position;
             _waitingFor = position;
             return;
@@ -777,27 +802,35 @@ public sealed class VideoPlaybackService
 
         if (_source is not { } source) return;
         if (!precise && Math.Abs(position - Position) > 15) position = source.NearestKeyframe(position);
+        _endedInRoom = false;
         WaitForPicture(position);
         _soughtPaused = _shouldPlay ? null : position;
         if (_shouldPlay) _player.Play();
         _player.PlaybackSession.Position = TimeSpan.FromSeconds(position);
         _lastSavedPosition = -1;
         Tick?.Invoke();
+        Sought?.Invoke();
     }
 
     public void Skip(double seconds) => Seek(Position + seconds, precise: true);
 
     public async Task NextAsync()
     {
-        if (Watch?.Next is { } next)
-        {
-            CancelAutoplay();
-            await PlayAsync(next);
-        }
+        if (Asks(new RoomAsk.Next())) return;
+        if (Next is not { } next) return;
+        CancelAutoplay();
+        if (_videoQueue.Count > 0) await PlayFromQueueAsync(_videoQueue[0].Id);
+        else await PlayAsync(next);
     }
 
     public void SetSpeed(double speed)
     {
+        if (IsInRoom && speed != 1)
+        {
+            App.Shell?.Note("Videos play at normal speed while you watch together");
+            return;
+        }
+
         Speed = speed is 0.5 or 0.75 or 1 or 1.25 or 1.5 or 1.75 or 2 ? speed : 1;
         UpdateSmoothMotion();
         try
@@ -831,6 +864,9 @@ public sealed class VideoPlaybackService
 
         // A lost connection says nothing against the links or the session.
         if (!_lostConnection) await EngineHost.Music.VideoStreamFailedAsync(video.Id);
+        if (Current?.Id != video.Id) return;
+        // The room says where it is by now, and it is opened there.
+        if (Asks(new RoomAsk.Play())) return;
         _lostConnection = false;
         _recoverAttempts = 0;
         await OpenAsync(video, _source is null ? _pendingPosition : Position, Quality, record: false);
@@ -855,10 +891,13 @@ public sealed class VideoPlaybackService
         {
             CaptionsOn = false;
             _caption = "";
+            // Out of sight, it isn't worth a request a minute; turned on again it goes on.
+            StopTranslating();
             Changed?.Invoke();
             return;
         }
 
+        if (Translation is { } language) { await TranslateCaptionsAsync(language); return; }
         if (_captionTracks.Length == 0) await LoadCaptionTracksAsync();
         if (_captionTracks.Length == 0) return;
         await SelectCaptionAsync(_captionTrack ?? _captionTracks[0]);
@@ -887,65 +926,72 @@ public sealed class VideoPlaybackService
 
     public async Task SelectCaptionAsync(VideoCaptionTrack track)
     {
+        StopTranslating();
+        Translation = null;
         _captionTrack = track;
-        try
-        {
-            var vtt = await _http.GetStringAsync(track.Url);
-            _cues = ParseVtt(vtt);
-            CaptionsOn = _cues.Count > 0;
-            _caption = "";
-        }
-        catch (Exception)
-        {
-            _cues = [];
-            CaptionsOn = false;
-        }
-
+        var video = Current?.Id;
+        CaptionCue[] cues;
+        try { cues = await EngineHost.Music.VideoCaptionCuesAsync(track); }
+        catch (MusicException) { cues = []; }
+        // Another video, or another choice, came meanwhile.
+        if (video != Current?.Id || _captionTrack != track || Translation is not null) return;
+        _cues = cues;
+        CaptionsOn = _cues.Length > 0;
+        _caption = "";
         Changed?.Invoke();
     }
 
-    private static List<(double Start, double End, string Text)> ParseVtt(string text)
+    /// <summary>What the captions are being translated into; null while they are in their own words.</summary>
+    public CaptionLanguage? Translation { get; private set; }
+
+    /// <summary>Asked for, and the first of it hasn't come yet.</summary>
+    public bool IsTranslating { get; private set; }
+
+    private CancellationTokenSource? _translating;
+
+    private void StopTranslating()
     {
-        var cues = new List<(double, double, string)>();
-        var lines = text.Replace("\r\n", "\n").Split('\n');
-        for (var i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i];
-            var arrow = line.IndexOf("-->", StringComparison.Ordinal);
-            if (arrow < 0) continue;
-            var startText = line[..arrow].Trim().Split(' ')[0];
-            var endText = line[(arrow + 3)..].Trim().Split(' ')[0];
-            if (!TryTime(startText, out var start) || !TryTime(endText, out var end)) continue;
-            var body = new StringBuilder();
-            for (i++; i < lines.Length && lines[i].Trim().Length > 0; i++)
-            {
-                if (body.Length > 0) body.Append('\n');
-                body.Append(Regex.Replace(lines[i], "<[^>]+>", ""));
-            }
-
-            var cue = System.Net.WebUtility.HtmlDecode(body.ToString()).Trim();
-            if (cue.Length > 0) cues.Add((start, end, cue));
-        }
-
-        return cues;
+        _translating?.Cancel();
+        _translating = null;
+        IsTranslating = false;
     }
 
-    private static bool TryTime(string text, out double seconds)
+    /// <summary>The captions in another language, translated by YouTube a stretch ahead of playback.</summary>
+    public async Task TranslateCaptionsAsync(CaptionLanguage language)
     {
-        seconds = 0;
-        var parts = text.Split(':');
-        if (parts.Length is < 2 or > 3) return false;
-        var values = new double[parts.Length];
-        for (var i = 0; i < parts.Length; i++)
+        if (_captionTracks.Length == 0) await LoadCaptionTracksAsync();
+        if (Current is null || CaptionTracks.Length == 0 || Core.Video.CaptionTracks.TranslationSource(_captionTracks, CaptionsOn ? _captionTrack : null) is not { } source)
         {
-            if (!double.TryParse(parts[i].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]))
-                return false;
+            App.Shell?.Note("This video has no captions that can be translated.");
+            return;
         }
 
-        seconds = parts.Length == 3
-            ? values[0] * 3600 + values[1] * 60 + values[2]
-            : values[0] * 60 + values[1];
-        return true;
+        StopTranslating();
+        var token = (_translating = new()).Token;
+        (Translation, _captionTrack, IsTranslating, CaptionsOn) = (language, source, true, true);
+        (_cues, _caption) = ([], "");
+        App.Settings.Update(settings => settings.CaptionTranslation = language.Id);
+        Changed?.Invoke();
+        try
+        {
+            await EngineHost.Music.TranslateCaptionsAsync(source, language.Id, () => Position, cues =>
+            {
+                if (token.IsCancellationRequested) return;
+                _cues = cues;
+                if (!IsTranslating) return;
+                IsTranslating = false;
+                Changed?.Invoke();
+            }, token);
+        }
+        catch (OperationCanceledException) { }
+        catch (MusicException error) when (!token.IsCancellationRequested)
+        {
+            App.Shell?.Note(error.Kind == MusicException.Reason.Network
+                ? "The captions couldn't be translated. Check your connection."
+                : $"YouTube won't translate these captions into {language.Name} right now.");
+            // Their own words are better than none.
+            await SelectCaptionAsync(source);
+        }
     }
 
     // MARK: Autoplay
@@ -1115,11 +1161,11 @@ public sealed class VideoPlaybackService
         SkipSponsor(Position);
         Tick?.Invoke();
 
-        if (CaptionsOn && _cues.Count > 0)
+        if (CaptionsOn && _cues.Length > 0)
         {
             var position = Position;
             var cue = _cues.LastOrDefault(c => c.Start <= position);
-            var text = cue.Text is not null && position <= cue.End ? cue.Text : "";
+            var text = cue is not null && position <= cue.End ? cue.Text : "";
             if (text != _caption)
             {
                 _caption = text;
@@ -1146,7 +1192,7 @@ public sealed class VideoPlaybackService
     /// <summary>Near the end, Up Next's links are fetched, so it starts without the wait.</summary>
     private void PrepareNext()
     {
-        if (!App.Settings.AutoplaysVideos || Watch?.Next is not { } next || _preparedNext == next.Id
+        if ((!App.Settings.AutoplaysVideos && _videoQueue.Count == 0) || Next is not { } next || _preparedNext == next.Id
             || _duration <= 0 || _duration - Position > 30)
         {
             return;
@@ -1195,6 +1241,9 @@ public sealed class VideoPlaybackService
     /// <summary>Stops and clears the video, for closing it from the bar.</summary>
     public void Stop()
     {
+        Asks(new RoomAsk.Close());
+        _keepUpSince = null;
+        _videoQueue.Clear();
         _smooth.NewSource();
         _generation++;
         SaveProgress(force: true);
@@ -1211,12 +1260,15 @@ public sealed class VideoPlaybackService
         _stream = null;
         _cues = [];
         _captionTracks = [];
+        StopTranslating();
+        Translation = null;
         CaptionsOn = false;
         CancelAutoplay();
         if (_musicPausedForVideo)
         {
             _musicPausedForVideo = false;
-            PlaybackService.Instance.Play();
+            // Out of a room's video the songs wait: the room may go back to them itself.
+            if (!IsFollowing) PlaybackService.Instance.Play();
         }
 
         Changed?.Invoke();

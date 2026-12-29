@@ -129,8 +129,7 @@ public sealed partial class LastFmPage : Page
 
         ScrobbleSwitch.IsOn = LastFm.IsEnabled;
         StatusText.Text = Status();
-        StatusText.Foreground = (Brush)Application.Current.Resources[
-            LastFm.IsPaused ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush"];
+        StatusText.Style = Themed.Text("CaptionTextBlockStyle", LastFm.IsPaused ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
 
         ProfileLink.NavigateUri = new Uri($"https://www.last.fm/user/{Uri.EscapeDataString(user)}");
     }
@@ -199,12 +198,12 @@ public sealed partial class LastFmPage : Page
             Width = 40,
             Height = 40,
             CornerRadius = new CornerRadius(4),
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+            Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
             Child = new Grid
             {
                 Children =
                 {
-                    new FontIcon { Glyph = "", FontSize = 14, Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"] },
+                    new FontIcon { Glyph = "", FontSize = 14, Style = Themed.Icon("TextFillColorTertiaryBrush") },
                 },
             },
         };
@@ -230,8 +229,7 @@ public sealed partial class LastFmPage : Page
         text.Children.Add(new TextBlock
         {
             Text = string.Join(" · ", new[] { track.Artist, track.Album }.Where(s => s.Length > 0)),
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
         });
@@ -241,8 +239,7 @@ public sealed partial class LastFmPage : Page
         var when = new TextBlock
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = (Brush)Application.Current.Resources[track.IsNowPlaying ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"],
+            Style = Themed.Text("CaptionTextBlockStyle", track.IsNowPlaying ? "AccentTextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush"),
             Text = track.IsNowPlaying ? "Now" : track.PlayedAt is { } at ? Format.Time(at) : "",
         };
         Grid.SetColumn(when, 2);

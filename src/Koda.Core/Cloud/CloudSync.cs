@@ -63,6 +63,7 @@ public sealed partial class CloudAccount
         _canSeedName = saved?["profile_name_seed"]?.GetValue<bool>() == true;
         _playlistMirror = saved?["playlist_mirror"]?.DeepClone().AsObject() ?? new();
         _playlistsAttached = saved?["playlists_attached"]?.GetValue<bool>() == true;
+        _serverHasFriends = saved?["server_friends"]?.GetValue<bool>() == true;
         _restored.Clear();
         _serverCollections.Clear();
         _statusAt = 0;
@@ -87,6 +88,7 @@ public sealed partial class CloudAccount
             ["history_joined_at"] = _historyJoinedAt,
             ["profile_name_mirror"] = _profileNameMirror, ["profile_name_seed"] = _canSeedName,
             ["playlist_mirror"] = _playlistMirror.DeepClone(), ["playlists_attached"] = _playlistsAttached,
+            ["server_friends"] = _serverHasFriends,
             ["restored"] = new JsonArray(_restored.OrderBy(n => n, StringComparer.Ordinal).Select(n => (JsonNode?)JsonValue.Create(n)).ToArray()),
         };
     }
@@ -97,8 +99,10 @@ public sealed partial class CloudAccount
     {
         if (Now - _statusAt < 15 * 60 * 1000) return;
         var response = await Send(HttpMethod.Get, "/v1/status", ct);
-        var values = JsonNode.Parse(response)?["collections"]?.AsArray()
+        var status = JsonNode.Parse(response) as JsonObject;
+        var values = status?["collections"]?.AsArray()
             ?? throw new CloudException("status", "The server did not advertise its sync collections.");
+        _serverHasFriends = (status!["features"] as JsonObject)?.Bool("friends") == true;
         _serverCollections = values.Where(x => x is not null).Select(x => x!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
         _statusAt = Now;
     }
@@ -113,9 +117,11 @@ public sealed partial class CloudAccount
                 if (Str(change, "collection") is "playlists" or "own_playlists") playlistChanges.Add(change.DeepClone());
             if (playlistChanges.Count > 0) Playlists("playlists.apply", new() { ["changes"] = playlistChanges });
         }
+        if (_friendsOpen) ApplyFriends(changes.OfType<JsonObject>().Where(change => Str(change, "collection") == FriendsCollection));
         foreach (var operation in changes.OfType<JsonObject>())
         {
             var collection = Str(operation, "collection");
+            if (collection == FriendsCollection && _friendsOpen) continue;
             // The server also advertises collections neither mobile app uses. Preserve any
             // operations we do not understand rather than interpreting them or compacting them.
             if (collection is null || !ProjectedCollections.Contains(collection))
@@ -178,6 +184,9 @@ public sealed partial class CloudAccount
             await ReadCollections(ct);
             foreach (var name in ProjectedCollections.Where(_serverCollections.Contains))
                 if (!_restored.Contains(name)) await Restore(name, token, ct);
+            // Before the first pull: what a pull brings of theirs is given to them once.
+            if (TryOpenFriends() && _serverCollections.Contains(FriendsCollection) && !_restored.Contains(FriendsCollection))
+                await Restore(FriendsCollection, token, ct);
             var view = library?.CaptureCloudView(_folder);
             if (view is not null && _serverCollections.Contains("likes")) StageLibraryLikes(view);
             if (view is not null && _serverCollections.Contains("history") && Settings.Current.SavesListeningHistory)
@@ -242,7 +251,9 @@ public sealed partial class CloudAccount
                 throw new CloudException("snapshot_content", "The Cloud snapshot could not be read.");
             if (_serverCollections.Contains("own_playlists") && collection is ("playlists" or "own_playlists"))
                 Playlists("playlists.apply_snapshot", new() { ["collection"] = collection, ["body"] = restored["body"]!.DeepClone() });
-            if (collection != "own_playlists") _replica.ApplySnapshot(collection, snapshot);
+            if (collection == FriendsCollection)
+                TakeFriends(Account("friends.apply_snapshot", new() { ["body"] = restored["body"]!.DeepClone(), ["now_ms"] = Now }));
+            else if (collection != "own_playlists") _replica.ApplySnapshot(collection, snapshot);
         }
         _restored.Add(collection);
         Save();
@@ -300,9 +311,9 @@ public sealed partial class CloudAccount
         foreach (var node in names)
         {
             var name = node?.GetValue<string>();
-            if (name is null || !ProjectedCollections.Contains(name) || !_restored.Contains(name)) continue;
-            var snapshot = name == "own_playlists"
-                ? Need(Playlists("playlists.snapshot", new() { ["collection"] = name }), "body")
+            if (name is null || !_restored.Contains(name) || (name == FriendsCollection ? !_friendsOpen : !ProjectedCollections.Contains(name))) continue;
+            var snapshot = name == FriendsCollection ? Need(Account("friends.snapshot"), "body")
+                : name == "own_playlists" ? Need(Playlists("playlists.snapshot", new() { ["collection"] = name }), "body")
                 : B64(JsonSerializer.SerializeToUtf8Bytes(_replica.Snapshot(name)));
             if (JsonNode.Parse(Convert.FromBase64String(snapshot))?["items"] is not JsonArray { Count: > 0 }) continue;
             var request = Account("account.snapshot", new()

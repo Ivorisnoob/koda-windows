@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Koda.Core;
+using Koda.Helpers;
 using Koda.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -92,7 +93,7 @@ public sealed partial class YouTubeSignInDialog : ContentDialog
         dialog.Fit(root.Size);
         try
         {
-            await dialog.ShowAsync();
+            await dialog.OpenAsync();
         }
         catch (Exception)
         {

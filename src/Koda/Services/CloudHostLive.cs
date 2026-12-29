@@ -131,7 +131,7 @@ internal static partial class CloudHost
     internal static CloudItem ItemFor(Song song) => new("song", song.Id, song.Title, song.ArtistLine,
         song.Artwork?.Url.ToString(), song.Duration is { } d ? Milliseconds(d) : null);
 
-    private static Song ToSong(CloudItem item)
+    internal static Song ToSong(CloudItem item)
     {
         var art = Uri.TryCreate(item.ArtworkUrl, UriKind.Absolute, out var image) ? new Artwork(image) : null;
         return new(item.Id, item.Title.Length == 0 ? item.Id : item.Title, item.Artist, [], null,
@@ -199,6 +199,7 @@ internal static partial class CloudHost
     private static async Task LiveFrame(Session session, JsonObject frame, CancellationToken ct)
     {
         if (_session != session || Profiles.Roster.ActiveId != session.Id) return;
+        await session.Friends!.FrameAsync(frame);
         var type = CloudInbox.Text(frame, "type");
         if (type is "peers" or "welcome")
         {
@@ -403,12 +404,13 @@ internal static partial class CloudHost
         }
     }
 
-    private static void OpenVideo(CloudItem item)
+    internal static Koda.Core.Video.Video ToVideo(CloudItem item)
     {
         var song = ToSong(item);
-        App.Shell?.OpenVideo(new Koda.Core.Video.Video(item.Id, song.Title,
-            new Koda.Core.Video.ChannelRef(null, item.Artist), song.Artwork, song.Duration));
+        return new(item.Id, song.Title, item.Artist.Length == 0 ? null : new Koda.Core.Video.ChannelRef(null, item.Artist), song.Artwork, song.Duration);
     }
+
+    private static void OpenVideo(CloudItem item) => App.Shell?.OpenVideo(ToVideo(item));
 
     private static async Task OfferVideo(CloudItem item, Guid profile, CancellationToken ct)
     {

@@ -10,6 +10,8 @@ public enum Signing
 {
     IfSignedIn,
     Required,
+    /// <summary>Never as the account, though there is one.</summary>
+    Anonymous,
 }
 
 /// <summary>
@@ -158,7 +160,7 @@ public sealed class InnerTubeClient : IDisposable
     public async Task<Json> WebAsync(string endpoint, JsonObject payload, CancellationToken cancellation = default,
         Signing signing = Signing.IfSignedIn)
     {
-        var ticket = _accounts?.Ticket();
+        var ticket = signing == Signing.Anonymous ? null : _accounts?.Ticket();
         if (signing == Signing.Required && ticket?.Cookies.Sapisid is null) throw MusicException.SignedOut();
 
         var visitor = await _identity.CachedAsync();

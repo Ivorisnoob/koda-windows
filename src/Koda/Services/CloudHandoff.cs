@@ -130,7 +130,11 @@ internal static partial class CloudHost
                     && offeredPlay.Until >= now && CloudInbox.Text(message, "source_device_id") == me)
                 {
                     if (player.Queue.Current?.Id == offeredPlay.Occurrence && player.CloudPlaybackGeneration == offeredPlay.Generation)
-                        player.Pause();
+                    {
+                        // Moved to another device of theirs, not paused for the room.
+                        player.PauseAlone();
+                        Room?.StoppedHere(video: false);
+                    }
                     player.ResumeCloudCounting(offeredPlay.Occurrence);
                     session.Offered = null;
                     await PublishPresence(session, immediate: true);

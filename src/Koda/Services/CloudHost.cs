@@ -27,6 +27,8 @@ internal static partial class CloudHost
     internal static CloudPlan? Plan => _session?.Plan;
     /// <summary>This profile is on an account and this PC still belongs to it.</summary>
     internal static bool IsConnected => _session is { DeviceId: not null, Removed: false };
+    /// <summary>Whether there is an account is known: false for a moment as Koda opens or changes profile.</summary>
+    internal static bool IsAccountKnown => _session?.IsRead == true;
     /// <summary>Every active device of the account, this PC included, as of the last sync.</summary>
     internal static CloudDevice[] AccountDevices => _session?.AccountDevices ?? [];
 
@@ -45,6 +47,8 @@ internal static partial class CloudHost
         internal readonly CloudSyncPace Pace = new();
         internal bool Syncing;
         internal bool Removed;
+        /// <summary>What is saved here was looked at: whether the profile is on an account is known.</summary>
+        internal bool IsRead;
         internal CloudPlan? Plan;
         internal DateTimeOffset PlanRead;
         internal CloudDevice[] AccountDevices = [];
@@ -54,6 +58,7 @@ internal static partial class CloudHost
         internal bool Auto => !File.Exists(OffMarker);
         public async ValueTask DisposeAsync()
         {
+            Friends?.Dispose();
             await Lifetime.CancelAsync();
             await StopLive(this);
             await SyncGate.WaitAsync();
@@ -68,7 +73,7 @@ internal static partial class CloudHost
         var profile = Profiles.Roster.Active;
         if (_session is not null && _session.Id != profile.Id)
             throw new InvalidOperationException("The previous Koda Cloud session is still closing.");
-        return _session ??= new Session(profile);
+        return _session ??= WithFriends(new Session(profile));
     }
 
     internal static CloudAccount ActiveAccount => Current().Account;
@@ -87,6 +92,7 @@ internal static partial class CloudHost
         Koda.Playback.PlaybackService.Instance.TrackChanged += PresencesChanged;
         Koda.Playback.PlaybackService.Instance.PlayStateChanged += PresencesChanged;
         Koda.Playback.PlaybackService.Instance.QueueChanged += PresencesChanged;
+        StartFriends();
         App.Library.Changed += () => queue.TryEnqueue(LibraryChanged);
         _timer.Start();
         _ = ReadLocalDevice();
@@ -104,6 +110,9 @@ internal static partial class CloudHost
         // A state that won't open is for the Koda Cloud page to explain, not for launch.
         try { await ReadDevices(session, session.Lifetime.Token); }
         catch (Exception) { return; }
+        finally { session.IsRead = true; }
+        // What friends were up to when Koda last heard shows before any connection does.
+        if (session.DeviceId is not null) await session.Friends!.OpenAsync();
         Changed?.Invoke();
     }
 
@@ -148,6 +157,9 @@ internal static partial class CloudHost
         await session.DisposeAsync();
         if (_session == session) _session = null;
         Changed?.Invoke();
+        // Their friends and their room are not the next profile's.
+        FriendsChanged?.Invoke();
+        RoomChanged?.Invoke();
     }
 
     internal static void ProfileSwitched()
@@ -261,6 +273,8 @@ internal static partial class CloudHost
                     return true;
                 }, token);
             token.ThrowIfCancellationRequested();
+            // The sync just learned whether this server has friends.
+            await session.Friends!.OpenAsync();
             if (Profiles.Roster.ActiveId != session.Id) return;
             // Again, from the chain this sync just read: a device added or renamed shows now.
             await ReadDevices(session, token);

@@ -209,7 +209,7 @@ public sealed record VideoComment(
 public sealed record CommentsPage(VideoComment[] Comments, string? Continuation = null);
 
 /// <summary>One caption track a video offers, as the player's Captions menu lists it.</summary>
-public sealed record VideoCaptionTrack(string Language, string Name, bool IsAutomatic, Uri Url);
+public sealed record VideoCaptionTrack(string Language, string Name, bool IsAutomatic, Uri Url, bool IsTranslatable = true);
 
 /// <summary>How far into a video the listener got. The same rules as the Mac:
 /// resume when it had really begun and wasn't all but over.</summary>

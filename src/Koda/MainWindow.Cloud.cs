@@ -104,7 +104,7 @@ public sealed partial class MainWindow
             Height = 1,
             Margin = new Thickness(-12, 0, -12, 0),
             VerticalAlignment = VerticalAlignment.Top,
-            Background = CloudBrush("DividerStrokeColorDefaultBrush"),
+            Style = Themed.Ground("DividerStrokeColorDefaultBrush"),
         };
         Grid.SetColumnSpan(hairline, 3);
         bar.Children.Add(hairline);
@@ -117,7 +117,7 @@ public sealed partial class MainWindow
             Width = 56,
             Height = 56,
             CornerRadius = new CornerRadius(8),
-            Background = CloudBrush("SubtleFillColorSecondaryBrush"),
+            Style = Themed.Ground("SubtleFillColorSecondaryBrush"),
             Child = _remoteCover,
         };
         _remoteTitle = new TextBlock
@@ -128,13 +128,12 @@ public sealed partial class MainWindow
         };
         _remoteWhere = new TextBlock
         {
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = CloudBrush("AccentTextFillColorPrimaryBrush"),
+            Style = Themed.Text("CaptionTextBlockStyle", "AccentTextFillColorPrimaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
         };
         var where = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        where.Children.Add(new FontIcon { Glyph = "", FontSize = 12, Foreground = CloudBrush("AccentTextFillColorPrimaryBrush") });
+        where.Children.Add(new FontIcon { Glyph = "", FontSize = 12, Style = Themed.Icon("AccentTextFillColorPrimaryBrush") });
         where.Children.Add(_remoteWhere);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         words.Children.Add(_remoteTitle);
@@ -252,7 +251,7 @@ public sealed partial class MainWindow
             {
                 Text = "No other device is on now. Your devices show here while Koda is open on them.",
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = CloudBrush("TextFillColorSecondaryBrush"),
+                Style = Themed.Text(null, "TextFillColorSecondaryBrush"),
             });
         }
 
@@ -282,8 +281,7 @@ public sealed partial class MainWindow
         words.Children.Add(new TextBlock
         {
             Text = remote is null ? "Not playing" : (remote.Playing ? "Playing " : "Paused · ") + remote.Item.Title,
-            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-            Foreground = CloudBrush("TextFillColorSecondaryBrush"),
+            Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         entry.Children.Add(words);
@@ -353,5 +351,4 @@ public sealed partial class MainWindow
         return button;
     }
 
-    private static Brush CloudBrush(string key) => (Brush)Application.Current.Resources[key];
 }

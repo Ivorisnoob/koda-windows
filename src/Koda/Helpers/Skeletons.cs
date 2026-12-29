@@ -15,14 +15,14 @@ namespace Koda.Helpers;
 /// </summary>
 public static class Skeletons
 {
-    private static Brush Fill => (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
+    private static Style Fill => Themed.Ground("SubtleFillColorSecondaryBrush");
 
     public static Border Block(double width, double height, double radius = 6) => new()
     {
         Width = width,
         Height = height,
         CornerRadius = new CornerRadius(radius),
-        Background = Fill,
+        Style = Fill,
         HorizontalAlignment = HorizontalAlignment.Left,
     };
 
@@ -30,7 +30,7 @@ public static class Skeletons
     {
         Height = height,
         CornerRadius = new CornerRadius(radius),
-        Background = Fill,
+        Style = Fill,
     };
 
     /// <summary>Song rows: optional index column, thumb, two lines, a duration.</summary>

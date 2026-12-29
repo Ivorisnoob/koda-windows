@@ -1,4 +1,5 @@
 using Koda.Core.Cloud;
+using Koda.Helpers;
 using Koda.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -33,8 +34,7 @@ internal static class CloudSendDialog
                 {
                     Text = device.Online ? device.NowPlaying is { } song ? "On now · " + song : "On now"
                         : "Gets it next time Koda opens there",
-                    Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    Style = Themed.Text("CaptionTextBlockStyle", "TextFillColorSecondaryBrush"),
                     TextTrimming = TextTrimming.CharacterEllipsis,
                 });
                 list.Items.Add(new ListViewItem { Content = row });
@@ -55,7 +55,7 @@ internal static class CloudSendDialog
             };
             list.SelectionChanged += (_, _) =>
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = list.SelectedIndex >= 0;
-            var result = await dialog.ShowAsync();
+            var result = await dialog.OpenAsync();
             if (result == ContentDialogResult.None || list.SelectedIndex < 0) return;
             await CloudHost.SendItemAsync(devices[list.SelectedIndex],
                 result == ContentDialogResult.Primary ? "play_item" : "open_item", item);
