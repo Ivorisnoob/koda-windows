@@ -58,6 +58,8 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
   </PropertyGroup>
   <ItemGroup>
+    <!-- These find their own helpers by name when a list or an object of Koda's is handed to WinUI. -->
+    <TrimmerRootAssembly Include="WinRT.Runtime;Microsoft.WinUI;Microsoft.InteractiveExperiences.Projection" />
     <TrimmerRootAssembly Include="SharpGen.Runtime;SharpGen.Runtime.COM;Vortice.D3DCompiler;Vortice.Direct3D11;Vortice.DirectX;Vortice.DXGI;Vortice.Mathematics;zxing" />
   </ItemGroup>
 
